@@ -176,6 +176,8 @@ def verify(root):
             "request.json",
             "--supply",
             "policy.json",
+            "--ledger",
+            "stock.sqlite",
         )
         quotes.append(_transfer(supplier / "quote.json", coordinator, f"quote-{index}.json"))
     prices = [_json(coordinator / quote)["payload"]["unit_minor"] for quote in quotes]

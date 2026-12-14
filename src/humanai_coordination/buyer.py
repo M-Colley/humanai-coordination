@@ -1,0 +1,100 @@
+"""Local checks for the buyer. Only forward a need or a specific signed decision."""
+
+from . import ledger, market
+from .market import _need, _read, _shape
+from .messages import message_id
+from .transport import exchange
+
+
+def inspect_update(round_, need, update):
+    """Independently verify what happened to this owner's need."""
+    buyer = need["sender"]
+    _need(_read(round_, need, "need", round_.buyers, round_.coordinator))
+    payload = _read(round_, update, "update", (round_.coordinator,), buyer)
+    _shape(payload, "delivery", "result")
+    result = payload["result"]
+    if not isinstance(result, dict):
+        raise ValueError("Invalid result.")
+    phase = result.get("phase")
+    if phase == "withdrawn":
+        _shape(result, "phase", "withdrawal")
+        withdrawn = _read(
+            round_, result["withdrawal"], "withdrawal", (buyer,), round_.coordinator
+        )
+        if withdrawn != {"need_id": message_id(need)}:
+            raise ValueError("Withdrawal concerns another need.")
+        return {"phase": phase, "withdrawal_id": message_id(result["withdrawal"])}
+    if phase not in (
+        "collecting",
+        "awaiting_quotes",
+        "review",
+        "no_deal",
+        "reserving",
+        "reserved",
+        "declined",
+        "expired",
+    ):
+        raise ValueError("Unknown round outcome.")
+    extra = ("reservation", "receipt") if phase == "reserved" else ()
+    _shape(result, "phase", "proposal", "approval", *extra)
+    report = {"phase": phase, "approved": False}
+    proposal = result["proposal"]
+    if proposal is not None:
+        report["terms"] = market.review(round_, need, proposal)
+    if result["approval"] is not None:
+        approval = _read(round_, result["approval"], "approval", (buyer,), round_.coordinator)
+        if proposal is None or approval != {"proposal_id": message_id(proposal)}:
+            raise ValueError("The proposal differs from the buyer's approval.")
+        report["approved"] = True
+    if phase in ("reserved", "reserving", "declined") and not report["approved"]:
+        raise ValueError("Missing signed owner approval.")
+    if phase == "reserved":
+        receipt = ledger.verify_receipt(round_, result["reservation"], result["receipt"])
+        quote = proposal["payload"]["quote"]
+        if result["receipt"]["sender"] != quote["sender"] or receipt != {
+            **quote["payload"],
+            "quote_id": message_id(quote),
+            "reservation_id": message_id(result["reservation"]),
+        }:
+            raise ValueError("The receipt does not cover the approved quote.")
+        report["receipt_id"] = message_id(result["receipt"])
+        report["group_quantity"] = receipt["quantity"]
+    return report
+
+
+async def contact(round_, owner, endpoint, need, command, *, confirm=None):
+    """Return a private summary and the signed evidence for this interaction."""
+    _need(_read(round_, need, "need", (owner.public_key,), round_.coordinator))
+    if owner.public_key not in round_.buyers:
+        raise ValueError("Use the buyer's own round and key.")
+    if command == "join":
+        round_.require_open()
+        message = need
+    elif command == "status":
+        message = None
+    elif command == "withdraw":
+        message = market.withdraw(round_, owner, need)
+    elif command == "approve":
+        previous, proof = await contact(round_, owner, endpoint, need, "status")
+        if previous.get("approved") and previous["terms"]["proposal_id"] == confirm:
+            return previous, proof
+        if previous["phase"] != "review":
+            raise ValueError("There is no open proposal to approve.")
+        message = market.approve(
+            round_, owner, need, proof["payload"]["result"]["proposal"], confirm=confirm
+        )
+    else:
+        raise ValueError("Unknown buyer action.")
+    update = await exchange(
+        round_,
+        owner,
+        round_.coordinator,
+        endpoint,
+        {"need_id": message_id(need), "message": message},
+    )
+    summary = inspect_update(round_, need, update)
+    if command == "withdraw" and summary["phase"] != "withdrawn":
+        raise ValueError("The coordinator did not acknowledge withdrawal.")
+    if command == "approve" and not summary.get("approved"):
+        raise ValueError("The coordinator did not acknowledge this approval.")
+    return summary, update

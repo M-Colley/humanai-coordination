@@ -7,3 +7,5 @@ dist/
 *.db-*
 *.pem
 *.key
+*.sqlite*
+private/

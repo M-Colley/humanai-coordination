@@ -357,3 +357,19 @@ def test_simultaneous_rounds_cannot_overbook_one_suppliers_inventory(tmp_path, p
     assert sum(outcome is not None for outcome in outcomes) == 1
     with closing(sqlite3.connect(path)) as database:
         assert database.execute("SELECT SUM(quantity) FROM reservations").fetchone() == (80,)
+
+
+def test_verify_receipt_rejects_reused_round_identifier_for_another_item(tmp_path, parties):
+    round_ = make_round(parties)
+    supply = make_supply()
+    packet = signed_reservation(round_, parties, supply)
+    receipt = ledger.reserve(
+        supplier_view(round_),
+        parties.suppliers[0],
+        *packet,
+        supply,
+        tmp_path / "stock.db",
+        now=NOW,
+    )
+    with pytest.raises(ValueError, match="agreed round"):
+        ledger.verify_receipt(replace(round_, sku="paper"), packet[2], receipt)

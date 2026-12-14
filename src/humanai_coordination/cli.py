@@ -113,7 +113,11 @@ def _round_action(args):
         envelope = market.request(round_, key, _messages(args.needs, len(round_.buyers)))
     elif command == "quote":
         supply = market.Supply.from_dict(_configuration(args.supply))
-        envelope = market.quote(round_, key, _message(args.request), supply)
+        from .ledger import quote
+
+        if args.ledger.resolve() == args.output.resolve():
+            raise ValueError("Choose separate paths for the inventory ledger and quote.")
+        envelope = quote(round_, key, _message(args.request), supply, args.ledger)
     elif command == "propose":
         proposals = market.propose(
             round_,
@@ -189,7 +193,7 @@ def _parser():
     request = round_command("request", "coordinator signs a request with the group quantity")
     input_files(request, "needs", many=True)
     quote = round_command("quote", "supplier signs a volume quote for the coordinator")
-    input_files(quote, "request", "supply")
+    input_files(quote, "request", "supply", "ledger")
     propose = round_command("propose", "coordinator writes one private proposal per buyer")
     input_files(propose, "request")
     input_files(propose, "needs", "quotes", many=True)

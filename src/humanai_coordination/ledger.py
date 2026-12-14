@@ -1,11 +1,16 @@
-"""Reserve supplier inventory once, even if a request is retried."""
+"""Quote available supplier stock and reserve it once, even if a request is retried."""
 
 import json
 import sqlite3
-from contextlib import closing
+import stat
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from re import fullmatch
 
-from .market import _quote, _read, _shape, _sign
-from .messages import message_id
+from . import market
+from .market import _MAX_UNIT_MINOR, _MAX_UNITS, _integer, _quote, _read, _shape, _sign
+from .messages import decode_message, message_id, verify_message
 
 _TABLE = """
 CREATE TABLE IF NOT EXISTS reservations (
@@ -15,6 +20,147 @@ CREATE TABLE IF NOT EXISTS reservations (
     PRIMARY KEY (supplier, round_id)
 )
 """
+_BOOKING_COLUMNS = "round_id, request_id, sku, region, currency, quantity, receipt"
+
+
+@dataclass(frozen=True)
+class _Booking:
+    round_id: str
+    request_id: str
+    quote_id: str
+    quantity: int
+    unit_minor: int
+
+
+class Unavailable(ValueError):
+    """A valid request that the supplier cannot fulfill under its current policy."""
+
+
+def _stock_bucket(supplier_id, scope):
+    return supplier_id, scope.sku, scope.region, scope.currency
+
+
+def _stock_used(db, bucket):
+    rows = db.execute(
+        f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=?", (bucket[0],)
+    )
+    return sum(_booking(bucket[0], row).quantity for row in rows if row[2:5] == bucket[1:])
+
+
+@contextmanager
+def _read_inventory(path):
+    """Read one consistent ledger snapshot without creating an empty ledger."""
+    path = Path(path).absolute()
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError:
+        yield None
+        return
+    if not stat.S_ISREG(mode):
+        raise ValueError("Choose a regular supplier ledger file.")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15)) as db, db:
+        db.execute("BEGIN")
+        table = db.execute("SELECT type FROM sqlite_master WHERE name='reservations'").fetchone()
+        if table is None:
+            yield None
+        elif table == ("table",):
+            yield db
+        else:
+            raise ValueError("The supplier ledger has an invalid reservations table.")
+
+
+def _booking(supplier_id, row):
+    round_id, reservation_id, sku, region, currency, quantity, encoded = row
+    receipt = verify_message(decode_message(encoded), expected_sender=supplier_id)
+    if (
+        receipt["kind"] != "receipt"
+        or receipt["round_id"] != round_id
+        or receipt["recipient"] in (None, supplier_id)
+    ):
+        raise ValueError("A stored receipt does not match its booking.")
+    payload = _shape(
+        receipt["payload"],
+        "reservation_id",
+        "request_id",
+        "quote_id",
+        "sku",
+        "region",
+        "currency",
+        "quantity",
+        "unit_minor",
+        "expires_at",
+    )
+    expected = reservation_id, sku, region, currency, quantity
+    actual = tuple(
+        payload[key] for key in ("reservation_id", "sku", "region", "currency", "quantity")
+    )
+    if actual != expected:
+        raise ValueError("A stored receipt differs from its booking.")
+    if any(
+        not isinstance(payload[key], str) or fullmatch(r"[0-9a-f]{64}", payload[key]) is None
+        for key in ("reservation_id", "request_id", "quote_id")
+    ):
+        raise ValueError("A stored receipt has an invalid message ID.")
+    _integer(payload["quantity"], 2, _MAX_UNITS, "booked quantity")
+    _integer(payload["expires_at"], 1, 2**53 - 1, "booked round deadline")
+    _integer(payload["unit_minor"], 1, _MAX_UNIT_MINOR, "booked unit price")
+    return _Booking(
+        round_id, payload["request_id"], payload["quote_id"], quantity, payload["unit_minor"]
+    )
+
+
+def _supply_bookings(supplier_id, supply, path, observed_rounds):
+    """Read this stock bucket and detect other bookings for observed round IDs."""
+    bookings, other_rounds = [], set()
+    with _read_inventory(path) as db:
+        if db is None:
+            return bookings, other_rounds
+        _, sku, region, currency = _stock_bucket(supplier_id, supply)
+        rows = db.execute(
+            f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=? ORDER BY round_id",
+            (supplier_id,),
+        )
+        for row in rows:
+            if row[2:5] == (sku, region, currency):
+                bookings.append(_booking(supplier_id, row))
+            elif row[0] in observed_rounds:
+                other_rounds.add(_booking(supplier_id, row).round_id)
+    return bookings, other_rounds
+
+
+def quote(round_, supplier, request_message, supply, path, *, now=None):
+    """Sign a quote only when this ledger shows enough unreserved supplier stock.
+
+    A quote does not allocate inventory. reserve() checks the quantity again in
+    a write transaction. An exact retry of an already booked quote is harmless.
+    """
+    try:
+        offer = market.quote(round_, supplier, request_message, supply, now=now)
+    except ValueError as exc:
+        market._request(round_, request_message)
+        if supplier.public_key not in round_.suppliers:
+            raise
+        raise Unavailable(str(exc)) from exc
+    supplier_id = supplier.public_key
+    with _read_inventory(path) as db:
+        if db is not None:
+            row = db.execute(
+                f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=? AND round_id=?",
+                (supplier_id, round_.round_id),
+            ).fetchone()
+            if row is not None:
+                booking = _booking(supplier_id, row)
+                if booking.quote_id != message_id(offer):
+                    raise Unavailable(
+                        "This supplier has already booked a different quote in this round."
+                    )
+                return offer
+            if (
+                _stock_used(db, _stock_bucket(supplier_id, round_)) + offer["payload"]["quantity"]
+                > supply.stock
+            ):
+                raise Unavailable("The supplier lacks unreserved inventory for the entire group.")
+    return offer
 
 
 def reserve(
@@ -30,32 +176,33 @@ def reserve(
     if claims != {**terms, "quote_id": message_id(quote_message)}:
         raise ValueError("The reservation request changes the signed supplier terms.")
     request_id = message_id(reservation)
-    stock_bucket = (supplier_id, round_.sku, round_.region, round_.currency)
+    stock_bucket = _stock_bucket(supplier_id, round_)
     with closing(sqlite3.connect(path, timeout=15)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(_TABLE)
         already = db.execute(
-            "SELECT request_id, receipt FROM reservations WHERE supplier=? AND round_id=?",
+            f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=? AND round_id=?",
             (supplier_id, round_.round_id),
         ).fetchone()
         if already is not None:
-            if already[0] != request_id:
-                raise ValueError(
+            _booking(supplier_id, already)
+            if already[1] != request_id:
+                raise Unavailable(
                     "This supplier has already reserved stock for a different request in this round."
                 )
-            receipt = json.loads(already[1])
+            receipt = decode_message(already[-1])
             verify_receipt(round_, reservation, receipt)
             return receipt
-        round_.require_open(now)
-        if supply.price(round_, claims["quantity"]) != claims["unit_minor"]:
-            raise ValueError("The quote differs from this supplier's current volume policy.")
-        used = db.execute(
-            "SELECT COALESCE(SUM(quantity), 0) FROM reservations "
-            "WHERE supplier=? AND sku=? AND region=? AND currency=?",
-            stock_bucket,
-        ).fetchone()[0]
+        try:
+            round_.require_open(now)
+            price = supply.price(round_, claims["quantity"])
+        except ValueError as exc:
+            raise Unavailable(str(exc)) from exc
+        if price != claims["unit_minor"]:
+            raise Unavailable("The quote differs from this supplier's current volume policy.")
+        used = _stock_used(db, stock_bucket)
         if used + claims["quantity"] > supply.stock:
-            raise ValueError("The supplier lacks unreserved inventory for the entire group.")
+            raise Unavailable("The supplier lacks unreserved inventory for the entire group.")
         receipt = _sign(
             round_,
             supplier,
@@ -84,6 +231,13 @@ def verify_receipt(round_, reservation, receipt):
     claims = _read(round_, reservation, "reservation", (round_.coordinator,), supplier)
     if supplier not in round_.suppliers:
         raise ValueError("The reservation names an unknown supplier.")
+    _shape(claims, *round_.terms, "quantity", "unit_minor", "request_id", "quote_id")
+    if any(claims[k] != v for k, v in round_.terms.items()):
+        raise ValueError("Receipt terms differ from the agreed round.")
+    _integer(claims["quantity"], 2, _MAX_UNITS, "group quantity")
+    _integer(claims["unit_minor"], 1, _MAX_UNIT_MINOR, "price")
+    market._key(claims["request_id"])
+    market._key(claims["quote_id"])
     result = _read(round_, receipt, "receipt", (supplier,), round_.coordinator)
     if result != {"reservation_id": message_id(reservation), **claims}:
         raise ValueError("The receipt differs from the reservation request.")
