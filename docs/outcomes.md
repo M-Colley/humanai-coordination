@@ -43,6 +43,8 @@ Each selected receipt must concern the same buyer key, item, region, currency, s
 
 The forecast first checks the requested quantity and current expense estimate. For each selected pickup, it multiplies the new quantity by the previous fraction received and rounds down. The cost allowance uses the larger of estimated and recorded travel costs plus any positive excess of past item spend over the quoted cost of received units. This treats the excess as a fixed expense per order. It gives no discount for an earlier refund.
 
+When a proposed share becomes available, the agent checks the travel cost again. It compares the new all-in estimate with the earlier trip total plus any increase in the agreed share. It uses the larger amount. This assumes that the earlier trip total included the signed share and that the remaining personal costs could recur. A smaller new share does not reduce the historical floor. An earlier solo trip has a share of zero. The owner can omit a receipt when these assumptions do not fit.
+
 For each scenario, subtract the cost allowance and required minimum gain from the direct purchase cost of the projected units. Divide by the projected units and round down to a whole minor currency unit. Use the lowest cap across the scenarios, the owner's ceiling and the initial forecast. A zero projected quantity or a cap below one produces `history_conflict` and prevents signing. The offer view recalculates the lowest saving when the owner edits expenses or the minimum gain. The review binds the vault revision, selected observations and price policy. The owner still approves each offer.
 
 ## Correct or withdraw

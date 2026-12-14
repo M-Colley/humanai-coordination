@@ -131,6 +131,18 @@ def test_pool_replay_checks_history_against_total_expenses(root, tmp_path):
         assert ui.summary["phase"] == "withdrawn"
 
 
+def test_changed_share_retains_prior_personal_cost(root, tmp_path):
+    with practice_owner(tmp_path, pool=True) as owner:
+        ui = shared_offer(root, owner)
+        scenario = dict(projected_units=16, trip_minor=28, share_minor=25, excess_minor=0)
+        ui.history = {"scenarios": [scenario]}
+        ui.extra.set("1")
+        assert ui.buttons["approve"].instate(["disabled"])
+        scenario["share_minor"] = 27
+        ui.extra.set("0")
+        assert not ui.buttons["approve"].instate(["disabled"])
+
+
 def test_pool_report_records_the_all_in_cost_once(root, tmp_path):
     pytest.importorskip("aitwin")
     with practice_owner(tmp_path, encrypted=True, pool=True) as owner:

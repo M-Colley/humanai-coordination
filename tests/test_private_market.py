@@ -161,6 +161,20 @@ def test_quote_must_cover_all_suppliers_and_authorized_total():
     assert trade.best_quote(d.r, req, quotes)["sender"] == min(d.r.suppliers)
 
 
+def test_repricing_carries_personal_cost_when_the_group_fee_rises():
+    d = group()
+    t, n = d.members[0]
+    # The last trip cost 28p, including a 25p share. A new 30p share plus
+    # the same 3p personal cost consumes more than the 32p projected saving.
+    history = {
+        "scenarios": [dict(projected_units=16, trip_minor=28, share_minor=25, excess_minor=0)]
+    }
+    row = trade.choices(t, n, d.req, d.quotes, history=history, now=NOW)[0]
+    assert row["share_minor"] == 30
+    assert row["lowest_net_minor"] == -1
+    assert not row["acceptable"]
+
+
 def test_forecast_and_expenses_remain_private_and_veto_locally():
     d = group()
     t, n = d.members[0]

@@ -16,7 +16,7 @@ uv run --python 3.12 --locked --group twin python scripts/verify_private_process
 
 Type `JOIN` to contribute masked demand. Type `VOTE` to compare three ways to share the cost. Review your exact offer before typing `APPROVE`. Another answer stops the exercise. All participants use simulated data. The supplier holds stock only after checking all three signatures. The rehearsal discards the temporary files on exit.
 
-[Download the offline experiment](https://github.com/M-Colley/humanai-coordination/releases/download/v0.10.0/private-lab.html) · [Set up the agents and examine what they disclose](docs/private.md) · [Compare 7,776 synthetic deals](research/private-share.json) · [Trace a pickup into the next forecast](research/private.json)
+[Download the offline experiment](https://github.com/M-Colley/humanai-coordination/releases/download/v0.10.0/private-lab.html) · [Set up the agents and examine what they disclose](docs/private.md) · [Compare 7,776 synthetic deals](research/private-share.json) · [Trace a loss into the next negotiation](docs/private.md#carry-a-loss-into-the-next-negotiation)
 
 ## Start from a private stock count
 

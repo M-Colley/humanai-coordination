@@ -4,7 +4,7 @@ A buyer wants to know whether an offer will save money after personal travel exp
 
 ## Rehearse the decision
 
-Download the [offline exercise](https://github.com/M-Colley/humanai-coordination/releases/download/v0.10.0/private-lab.html) and open it in a browser. Choose **Worked case** to inspect a 24, 18 and 30 unit order. Change a cost, compare the proposed fees, switch between households and review the range of quantities an observer could infer. This page replays precomputed economic decisions. The separate processes perform the signed exchange.
+Download the [offline exercise](https://github.com/M-Colley/humanai-coordination/releases/download/v0.10.0/private-lab.html) and open it in a browser. Choose **Worked case** to inspect a 24, 18 and 30 unit order. The offline example uses a 29p alternative and zero personal expenses for all three households. Its grid includes personal expenses of 0p or 7p. The process exercise below uses a different set of private prices and expenses. Change a cost, compare the proposed fees, switch between households and review the range of quantities an observer could infer. This page replays precomputed economic decisions. The separate processes perform the signed exchange.
 
 Run these commands from the project directory with [uv](https://docs.astral.sh/uv/).
 
@@ -52,7 +52,7 @@ The household board exposes signed keys, participation, timing, aggregate quanti
 
 Even a unanimous result can identify a quantity. Suppose three households request 30 units in total. The public alternative is 100p, the price is 90p, the shared expense is 3p and the allowed shortfall is zero. The benchmark assigns 99p of savings to each household. The fee must be between 0p and 3p. Only ten units satisfy 0 ≤ 10 × quantity − 99 ≤ 3. The total alone allows each owner between one and 28 units.
 
-The owner sees [conditional bounds](../src/humanai_coordination/private_inference.py) before voting and the resulting range before approval. The bounds combine fee validity, integer quantities, shortfall assumptions and the public total. They omit evidence from rejected options, private constraints and prior observations. Side information, repeated groups or cooperating participants can narrow the ranges. The total has already become visible at the first decision. Stopping later cannot recall earlier messages.
+The owner sees [conditional bounds](../src/humanai_coordination/private_inference.py) before voting and the resulting range before approval. The bounds combine fee validity, integer quantities, shortfall assumptions and the public total. They omit evidence from rejected options, private constraints and prior observations. Side information, repeated groups or cooperating participants can narrow the ranges. The total becomes visible once all owners have joined and contributed their masked quantities, before the vote. Stopping later cannot recall earlier messages.
 
 ## Prepare separate roles
 
@@ -104,7 +104,23 @@ After pickup the household can record an observation in its Twin. Add `--handoff
 python -m humanai_coordination.outcome_cli record --vault owner.vault --case local/order.vault
 ```
 
-The [two-supplier experiment](../research/private.json) uses the benchmark rule directly. It measures 72 units of open demand, zero allocated units before approval, a 72-unit reservation and a signed handoff of 66. With the specified supplier costs the modeled gain is 28p. Owners selected those outcomes five days later. Their caps fell from 28p to 27p. One more day of waiting led one agent to flag a delayed pickup. Withdrawing each source blocked its later reuse.
+The [two-supplier experiment](../research/private.json) uses the benchmark rule directly. It measures 72 units of open demand, zero allocated units before approval, a 72-unit reservation and a signed handoff of 66. With the specified supplier costs the modeled gain is 28p. The scripted owners selected those outcomes four days after collection, five days after the initial request. Their caps fell from 28p to 27p. One more day of waiting led one agent to flag a delayed pickup. Withdrawing each source blocked its later reuse.
+
+## Carry a loss into the next negotiation
+
+Run the [two-pickup exercise](../scripts/verify_two_pickups.py) with its [expected results](../research/two-pickups.json).
+
+```sh
+uv run --locked --python 3.12 --group twin python scripts/verify_two_pickups.py --check
+```
+
+The first order runs in five processes. The supplier signs a count of 66 units. The households report receiving 24, 18 and 24. The third household pays 59p in personal costs, 28p more than expected. Its 36p fee brings the total trip expense to 95p. It loses 23p against the 30p alternative. Each agent saves its own outcome and verifies the evidence after reopening the encrypted vault. The third household finishes the cupboard reminder.
+
+Four days after the owners record the outcome, three agents request 24, 18 and 36 units. The remaining steps use a simulated clock and a single process. Each agent compares two forecasts with the same stock data. Using the earlier expenses lowers the third owner's ceiling from 28p to 26p. At 27p, the agents could agree on every fee rule without the cost history. With that history the first supplier receives no new reservation.
+
+A fresh invitation adds another supplier at the same market. It offers 26p. The third household received 24 of 30 units previously. Repeating that fraction gives 28 of 36 units after rounding down. Its gross saving would be 112p. A benchmark fee of 60p plus the earlier 59p personal cost would cause a 7p loss. The agent rejects that fee. The weighted fee of 40p leaves 13p. The agents approve weighted fees with projected minimum gains of 44p, 26p and 13p. The new supplier sees 78 units of demand before approval and one booking afterward. At 72 collected units the model gives the supplier a 4p gain over its outside option. The second collection remains a projection. Withdrawing recall permission blocks reuse of the selected outcomes.
+
+The model carries a previous personal expense forward when the new share rises. Read the [cost assumptions](outcomes.md#how-the-limit-changes) before comparing trips. Repeating a past fill fraction can imply a larger shortfall than the current group allowance. This stress test checks each household separately. The outputs combine private synthetic values for replication.
 
 ## Measure the tradeoff
 

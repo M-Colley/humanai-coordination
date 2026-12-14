@@ -1,0 +1,92 @@
+{
+  "synthetic": true,
+  "currency": "GBP",
+  "first_pickup": {
+    "reserved": 72,
+    "received": [
+      24,
+      18,
+      24
+    ],
+    "quoted_pence": 27,
+    "travel_including_fees_pence": [
+      30,
+      24,
+      95
+    ],
+    "net_pence": [
+      42,
+      30,
+      -23
+    ],
+    "supplier_net_pence": 28,
+    "reminder_completed": true
+  },
+  "later_attempt": {
+    "units": [
+      24,
+      18,
+      36
+    ],
+    "quotes_pence": [
+      27
+    ],
+    "caps_without_costs_pence": [
+      29,
+      29,
+      28
+    ],
+    "caps_with_costs_pence": [
+      28,
+      28,
+      26
+    ],
+    "common_without_costs": [
+      "benchmark",
+      "weighted",
+      "equal"
+    ],
+    "booked": 0
+  },
+  "fresh_invitation": {
+    "units": [
+      24,
+      18,
+      36
+    ],
+    "quotes_pence": [
+      27,
+      26
+    ],
+    "caps_without_costs_pence": [
+      29,
+      29,
+      28
+    ],
+    "caps_with_costs_pence": [
+      28,
+      28,
+      26
+    ],
+    "common_without_costs": [
+      "benchmark",
+      "weighted",
+      "equal"
+    ],
+    "booked": 78,
+    "benchmark_household_c_projected_net_pence": -7,
+    "fee_rule": "weighted",
+    "fees_pence": [
+      28,
+      22,
+      40
+    ],
+    "lowest_projected_net_pence": [
+      44,
+      26,
+      13
+    ],
+    "supplier_net_at_72_collected_pence": 4,
+    "withdrawal_blocked_reuse": true
+  }
+}

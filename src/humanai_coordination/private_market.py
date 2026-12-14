@@ -118,6 +118,7 @@ def choices(
                     need["payload"]["reference_unit_minor"],
                     row["unit_minor"],
                     row["share_minor"] + extra_pickup_minor,
+                    share=row["share_minor"],
                 ),
             )
         choices.append(

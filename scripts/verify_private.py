@@ -391,7 +391,7 @@ def _order(root, homes, group, hub, shops, interactive):
     if not _accept(
         interactive,
         "The store signed a count of 66 units. You received 24 and spent 648p on items and 30p on pickup. "
-        "Save this outcome in a temporary Twin, reuse it five days later and then withdraw recall permission?",
+        "Save this outcome in a temporary Twin, reuse it four days later and then withdraw recall permission?",
     ):
         return {"phase": "outcome_declined", "booked_units": total, "outcomes_written": 0}
 
