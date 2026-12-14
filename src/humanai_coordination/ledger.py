@@ -296,3 +296,23 @@ def verify_receipt(round_, reservation, receipt):
     if _canonical(result) != _canonical({"reservation_id": message_id(reservation), **claims}):
         raise ValueError("The receipt differs from the reservation request.")
     return result
+
+
+def recover_receipt(round_, supplier_id, reservation, path):
+    """Read the original receipt for this exact authorized booking, even after expiry."""
+    order = verify_message(
+        reservation,
+        expected_sender=round_.coordinator,
+        expected_recipient=market._key(supplier_id),
+    )
+    consent.checked_claims(round_, order)
+    with _read_inventory(path) as db:
+        row = _round_booking(db, supplier_id, round_) if db is not None else None
+        if row is None:
+            raise Unavailable("No reservation is recorded for this supplier and round.")
+        _booking(supplier_id, row)
+        if row[1] != message_id(order):
+            raise ValueError("The supplier booked a different reservation in this round.")
+        receipt = decode_message(row[-1])
+    verify_receipt(round_, order, receipt)
+    return receipt

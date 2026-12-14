@@ -828,7 +828,7 @@ wheels = [
 
 [[package]]
 name = "humanai-coordination"
-version = "0.9.0"
+version = "0.10.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
@@ -880,12 +880,12 @@ shop = [
     { name = "django", specifier = ">=5.2,<6.2" },
     { name = "django-oscar", specifier = ">=4.2.1,<5" },
 ]
-twin = [{ name = "humanai-twin", url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.26.1/humanai_twin-0.26.1-py3-none-any.whl" }]
+twin = [{ name = "humanai-twin", url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.27.0/humanai_twin-0.27.0-py3-none-any.whl" }]
 
 [[package]]
 name = "humanai-twin"
-version = "0.26.1"
-source = { url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.26.1/humanai_twin-0.26.1-py3-none-any.whl" }
+version = "0.27.0"
+source = { url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.27.0/humanai_twin-0.27.0-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -897,7 +897,7 @@ dependencies = [
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 wheels = [
-    { url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.26.1/humanai_twin-0.26.1-py3-none-any.whl", hash = "sha256:49953eb888738541b75d693ebccc7ebba07a99f7a4244b9bc4cc1b85be115b43" },
+    { url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.27.0/humanai_twin-0.27.0-py3-none-any.whl", hash = "sha256:fca2040736ae34e333b10ae94bcc14144840b66fdcbac9e3f853dcfb95aa6ce2" },
 ]
 
 [package.metadata]

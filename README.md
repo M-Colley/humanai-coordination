@@ -4,6 +4,20 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Negotiate without sending the coordinator an itemized request
+
+A household recognizes a cupboard and an appliance chime. Its Twin checks four owner-selected counts. Three households then negotiate a shared pickup. Each household keeps its quantity, price limit and proposed fee local. The coordinator sees the total and which fee rules pass. Those facts can still reveal individual quantities. A local preview shows the possible disclosure before the owner votes.
+
+Run the synthetic rehearsal from a checkout with [uv](https://docs.astral.sh/uv/). The household, coordinator and supplier agents run in five processes on the same computer.
+
+```sh
+uv run --python 3.12 --locked --group twin python scripts/verify_private_processes.py --interactive
+```
+
+Type `JOIN` to contribute masked demand. Type `VOTE` to compare three ways to share the cost. Review your exact offer before typing `APPROVE`. Another answer stops the exercise. All participants use simulated data. The supplier holds stock only after checking all three signatures. The rehearsal discards the temporary files on exit.
+
+[Download the offline experiment](https://github.com/M-Colley/humanai-coordination/releases/download/v0.10.0/private-lab.html) · [Set up the agents and examine what they disclose](docs/private.md) · [Compare 7,776 synthetic deals](research/private-share.json) · [Trace a loss into the next negotiation](docs/private.md#carry-a-loss-into-the-next-negotiation)
+
 ## Start from a private stock count
 
 Try the workflow from this checkout with [uv](https://docs.astral.sh/uv/), Python 3.12, Tk and a graphical display. The example uses a disposable encrypted vault. All agents run on this computer.

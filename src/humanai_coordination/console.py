@@ -690,7 +690,11 @@ class OwnerConsole:
             price = terms["unit_minor"] if terms else signed["max_unit_minor"]
             expense = costs[0] + (pool["share_minor"] if pool else 0)
             lowest = experience.lowest_gain(
-                self.history, signed["reference_unit_minor"], price, expense
+                self.history,
+                signed["reference_unit_minor"],
+                price,
+                expense,
+                share=pool["share_minor"] if pool else 0,
             )
             acceptable = acceptable and lowest >= costs[1]
         if self.history_error:

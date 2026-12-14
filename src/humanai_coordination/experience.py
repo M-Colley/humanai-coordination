@@ -47,11 +47,16 @@ def selected(vault, round_, owner, identifiers, cutoff, day):
     return observations
 
 
-def lowest_gain(history, direct, unit, extra):
-    """Reprice the selected scenarios after a change in the quote or local expenses."""
+def lowest_gain(history, direct, unit, extra, *, share=0):
+    """Reprice all-in costs, retaining past personal expenses if the fee increases.
+
+    The current total includes the proposed share. Keep the earlier trip
+    total as a floor even if the share falls. Legacy summaries without a
+    breakdown retain their original all-in comparison.
+    """
     return min(
         row["projected_units"] * (direct - unit)
-        - max(extra, row["trip_minor"])
+        - max(extra, row["trip_minor"] + max(0, share - row.get("share_minor", share)))
         - row["excess_minor"]
         for row in history["scenarios"]
     )
@@ -79,6 +84,7 @@ def replay(report, observations):
                 "observed_at": item["observed_at"],
                 "source_review": item.get("preview_id"),
                 "trip_minor": item["extra_minor"],
+                "share_minor": item.get("pool", {}).get("share_minor", 0),
                 "excess_minor": excess,
                 "received": item["received"],
                 "reserved": item["reserved"],
@@ -90,7 +96,7 @@ def replay(report, observations):
         )
         limit = None if limit is None or cap is None else min(limit, cap)
     history = {
-        "model": "selected-pickup-replay-v1",
+        "model": "selected-pickup-replay-v2",
         "unadjusted_cap_minor": base,
         "owner_limit_minor": report["owner_limit_minor"],
         "adjusted_cap_minor": limit,

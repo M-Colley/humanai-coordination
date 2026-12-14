@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "humanai-coordination"
-version = "0.9.0"
+version = "0.10.0"
 description = "Owner-authorized coordination between personal agents and supplier agents"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -33,6 +33,7 @@ twin = [
 ]
 
 [project.scripts]
+humanai-private = "humanai_coordination.private_cli:main"
 humanai-practice = "humanai_coordination.practice:main"
 humanai-outcome = "humanai_coordination.outcome_cli:main"
 humanai-stock = "humanai_coordination.twin:main"
@@ -56,4 +57,4 @@ line-length = 98
 select = ["E4", "E7", "E9", "F", "I", "UP"]
 
 [tool.uv.sources]
-humanai-twin = { url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.26.1/humanai_twin-0.26.1-py3-none-any.whl" }
+humanai-twin = { url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.27.0/humanai_twin-0.27.0-py3-none-any.whl" }
