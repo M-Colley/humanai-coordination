@@ -20,6 +20,9 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
+      - name: Exercise the owner windows without optional dependencies
+        if: runner.os == 'Windows'
+        run: uv run --locked --isolated --python 3.11 pytest -q -rs -W error tests/test_console.py tests/test_owner_pickup.py tests/test_outcome_dialog.py
       - name: Test with a virtual display
         if: runner.os == 'Linux'
         run: xvfb-run -a uv run --locked --all-groups pytest -q -rs -W error::pytest.PytestUnraisableExceptionWarning

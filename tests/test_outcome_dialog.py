@@ -1,7 +1,5 @@
 """Exercise actual pickup reporting through the owner window and encrypted practice vault."""
 
-import os
-import sys
 from dataclasses import replace
 from datetime import UTC, datetime
 from time import monotonic, sleep
@@ -11,19 +9,6 @@ import pytest
 from humanai_coordination import outcomes
 from humanai_coordination.console import OwnerConsole, _Owner
 from humanai_coordination.pickup_practice import practice_owner
-
-
-@pytest.fixture
-def root():
-    tk = pytest.importorskip("tkinter")
-    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
-        pytest.skip("Run under xvfb-run or provide a graphical display.")
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        yield root
-    finally:
-        root.destroy()
 
 
 def settle(ui, dialog=None):

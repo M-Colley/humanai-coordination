@@ -1,8 +1,6 @@
 """Exercise the owner decision through the same window, keys and TLS path as practice."""
 
 import json
-import os
-import sys
 from dataclasses import replace
 from time import monotonic, sleep
 
@@ -10,19 +8,6 @@ import pytest
 
 from humanai_coordination.console import OwnerConsole
 from humanai_coordination.pickup_practice import practice_owner
-
-
-@pytest.fixture
-def root():
-    tk = pytest.importorskip("tkinter")
-    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
-        pytest.skip("Run under xvfb-run or provide a graphical display.")
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        yield root
-    finally:
-        root.destroy()
 
 
 def finish(ui):
