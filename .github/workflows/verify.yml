@@ -20,12 +20,22 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
+      - name: Exercise the owner windows without optional dependencies
+        if: runner.os == 'Windows'
+        run: uv run --locked --isolated --python 3.11 pytest -q -rs -W error tests/test_console.py tests/test_owner_pickup.py tests/test_outcome_dialog.py
       - name: Test with a virtual display
         if: runner.os == 'Linux'
-        run: xvfb-run -a uv run --locked --group twin pytest -q -rs -W error::pytest.PytestUnraisableExceptionWarning
+        run: xvfb-run -a uv run --locked --all-groups pytest -q -rs -W error::pytest.PytestUnraisableExceptionWarning
       - name: Test on the host
         if: runner.os != 'Linux'
-        run: uv run --locked --group twin pytest -q -rs -W error::pytest.PytestUnraisableExceptionWarning
+        run: uv run --locked --all-groups pytest -q -rs -W error::pytest.PytestUnraisableExceptionWarning
+      - name: Race checkout against a PostgreSQL pickup
+        if: runner.os == 'Linux'
+        run: |
+          export HUMANAI_TEST_POSTGRES_BIN="$(pg_config --bindir)"
+          test -x "$HUMANAI_TEST_POSTGRES_BIN/initdb"
+          uv run --locked --all-groups --with 'psycopg[binary]==3.3.10' pytest -q -rs tests/test_oscar_checkout.py::test_concurrent_checkout_and_pickup
+      - run: uv run --locked --all-groups python scripts/verify_oscar.py --check
       - run: uv run --locked humanai-coordinate demo
       - run: uv run --locked python scripts/verify_agent_exchange.py
       - run: uv run --locked python scripts/evaluate_welfare.py --check

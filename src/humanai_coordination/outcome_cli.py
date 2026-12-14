@@ -37,6 +37,7 @@ def _record(args):
     round_ = Round.from_dict(_configuration(args.round))
     need = _message(args.need)
     proof = _message(args.proof)
+    handoff = _message(args.handoff) if args.handoff else None
     print(
         f"Enter counts for your household. Give costs in minor units of {round_.currency}. "
         "Use zero for any amount that did not apply.",
@@ -50,7 +51,15 @@ def _record(args):
         "on_hand": _whole("Total units on hand at the count:"),
         "other_restocked": _whole("Units added from other sources since your previous count:"),
     }
+    if handoff is not None:
+        fields["handoff"] = handoff
     report = outcomes.preview(round_, need, proof, **fields)
+    if handoff is not None:
+        print(
+            "The supplier signed the total collected by the group. "
+            "You report the units your household received and the amounts you spent.",
+            file=sys.stderr,
+        )
     print(json.dumps(report, indent=2, allow_nan=False), file=sys.stderr)
     if (
         _prompt(
@@ -84,6 +93,7 @@ def main(argv=None):
     record = commands.add_parser("record", help="review and save a pickup outcome")
     for name in ("vault", "round", "need", "proof"):
         record.add_argument(f"--{name}", type=Path, required=True)
+    record.add_argument("--handoff", type=Path, help="supplier-signed group pickup result")
     show = commands.add_parser("show", help="check the evidence and display the local outcome")
     show.add_argument("--vault", type=Path, required=True)
     show.add_argument("--id", required=True)

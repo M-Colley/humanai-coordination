@@ -208,10 +208,7 @@ def quote(round_, supplier, request_message, supply, path, *, now=None):
     return offer
 
 
-def reserve(
-    round_, supplier, request_message, quote_message, reservation, supply, path, *, now=None
-):
-    """Check an authorized aggregate request and publish one durable reservation receipt."""
+def _validated_reservation(round_, supplier, request_message, quote_message, reservation):
     supplier_id = supplier.public_key
     if supplier_id not in round_.suppliers or quote_message.get("sender") != supplier_id:
         raise ValueError("Use the supplier identity that signed this quote.")
@@ -220,6 +217,15 @@ def reserve(
     _shape(claims, *terms, "quote_id")
     if claims != {**terms, "quote_id": message_id(quote_message)}:
         raise ValueError("The reservation request changes the signed supplier terms.")
+    return claims
+
+
+def reserve(
+    round_, supplier, request_message, quote_message, reservation, supply, path, *, now=None
+):
+    """Check an authorized aggregate request and publish one durable reservation receipt."""
+    supplier_id = supplier.public_key
+    claims = _validated_reservation(round_, supplier, request_message, quote_message, reservation)
     request_id = message_id(reservation)
     stock_bucket = _stock_bucket(supplier_id, round_)
     with closing(sqlite3.connect(path, timeout=15)) as db, db:

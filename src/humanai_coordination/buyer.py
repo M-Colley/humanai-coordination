@@ -70,6 +70,31 @@ def inspect_update(round_, need, update):
     return report
 
 
+async def collection(round_, owner, endpoint, need, update):
+    """Ask the coordinator to retrieve signed aggregate evidence for a verified reservation."""
+    from . import handoff
+
+    summary = inspect_update(round_, need, update)
+    if (
+        round_.pickup is None
+        or summary["phase"] != "reserved"
+        or need["sender"] != owner.public_key
+    ):
+        raise ValueError("Use your own verified pickup reservation.")
+    reply = await exchange(
+        round_,
+        owner,
+        round_.coordinator,
+        endpoint,
+        {"pickup_receipt": summary["receipt_id"], "need_id": message_id(need)},
+    )
+    signed = _shape(reply["payload"]["result"], "handoff")["handoff"]
+    if signed is not None:
+        proof = update["payload"]["result"]
+        handoff.verify(round_, proof["reservation"], proof["receipt"], signed)
+    return signed
+
+
 async def contact(round_, owner, endpoint, need, command, *, confirm=None):
     """Return a private summary and the signed evidence for this interaction."""
     if owner.public_key not in round_.buyers:

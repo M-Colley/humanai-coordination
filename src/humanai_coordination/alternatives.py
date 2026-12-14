@@ -73,7 +73,7 @@ def paired(agent, option):
 
         async def primary(sender, action):
             result = await agent.handle(sender, action)
-            if result["phase"] == "no_deal" and _ready(agent) and time() < child.expires_at:
+            if result.get("phase") == "no_deal" and _ready(agent) and time() < child.expires_at:
                 _, state = alternate._journal.load()
                 if state["phase"] in ("collecting", "review"):
                     result["alternative"] = describe(child)

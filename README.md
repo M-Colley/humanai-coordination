@@ -4,6 +4,14 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Connect a supplier to store inventory
+
+```sh
+uv run --locked --all-groups python scripts/verify_oscar.py --check
+```
+
+[Run a Django Oscar store with three household agents](docs/oscar.md). The group reserves 72 diapers and collects 66. The shop releases six, keeps a separate customer's ten units allocated and signs the group count. Each household checks its receipt and records what it received in an encrypted Twin. The [synthetic results](research/oscar.json) compare the supplier's return with and without an allowance for missed collections. The experiment uses local test data and simulated payments.
+
 ## Try a shared pickup from encrypted stock notes
 
 ```sh

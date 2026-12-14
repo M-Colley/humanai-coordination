@@ -260,6 +260,7 @@ class Supply:
             round_.pickup.handoffs,
             floor.handling_minor,
             floor.minimum_gain_minor,
+            shortfall_units=floor.shortfall_units,
         )
         if minimum > _MAX_UNIT_MINOR:
             raise PickupPriceUnavailable("The pickup floor exceeds the supported unit price.")

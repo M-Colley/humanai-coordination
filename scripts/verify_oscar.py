@@ -1,0 +1,353 @@
+"""Connect three local encrypted Twins to an Oscar store over the live agent protocol."""
+
+import argparse
+import asyncio
+import json
+import subprocess
+import sys
+from contextlib import redirect_stdout
+from datetime import UTC, datetime, timedelta
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import oscar_lab
+import verify_pickup as practice
+from verify_agent_exchange import _json, _require, _write
+from verify_live import _buyer, _route, _running
+
+from humanai_coordination import buyer, market, outcomes
+from humanai_coordination.agents import Coordinator
+from humanai_coordination.alternatives import revised
+from humanai_coordination.messages import Identity, decode_message, message_id
+from humanai_coordination.transport import listen
+
+_SHOP = (str(Path(oscar_lab.__file__).resolve()), "shop", "--database", "store.db")
+_HANDOUT = (24, 18, 24)
+
+
+def _plan(folder, pk):
+    output = subprocess.run(
+        [
+            sys.executable,
+            *_SHOP,
+            "plan",
+            "--round",
+            "round.json",
+            "--key",
+            "identity.key",
+            "--stockrecord",
+            str(pk),
+            "--supply",
+            "policy.json",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=folder,
+        timeout=50,
+    )
+    _require(output.returncode == 0, output.stderr[-1000:])
+    return json.loads(output.stdout)
+
+
+def _exchange(buyers, seller, key, pk, day, inventories):
+    for folder in buyers:
+        _buyer(folder, "coordinator.json", "join")
+    for folder in buyers:
+        old = _buyer(
+            folder, "coordinator.json", "status", "--save-alternative", "buyer-alternative.json"
+        )
+        _require(old["phase"] == "no_deal", "Separate handoffs should cost too much.")
+    needs = []
+    for folder, units, ids in zip(buyers, practice._UNITS, inventories, strict=True):
+        needs.append(practice._sign(folder, units, day, ids, alternative=True))
+        practice._alternative_buyer(folder, "join")
+    plan = _plan(seller, pk)
+    _require(
+        plan["group_units"] == dict(open=72, held=0, collected=0, released=0)
+        and plan["allocated"] == 10
+        and plan["available_for_groups"] == 90,
+        "Unapproved interest changed real shop stock.",
+    )
+    for index, folder in enumerate(buyers):
+        status = practice._alternative_buyer(folder, "status")
+        terms = status["terms"]
+        _require(
+            terms["supplier"] == key
+            and terms["unit_minor"] == 27
+            and terms["quantity"] == practice._UNITS[index],
+            "Unexpected offer.",
+        )
+        practice._alternative_buyer(folder, "approve", "--confirm", terms["proposal_id"])
+        expected = 82 if index == len(buyers) - 1 else 10
+        _require(
+            oscar_lab.stock_report()["num_allocated"] == expected, "Allocation timing error."
+        )
+    held = _plan(seller, pk)
+    _require(
+        held["group_units"] == dict(open=0, held=72, collected=0, released=0)
+        and held["available_for_groups"] == 18,
+        "The signed stock hold is missing.",
+    )
+    booked = next(row for row in held["pickups"] if row["status"] == "held")
+    for folder, need in zip(buyers, needs, strict=True):
+        status = practice._alternative_buyer(folder, "status", "--proof", "proof.json")
+        role = market.Round.from_dict(_json(folder / "buyer-alternative.json"))
+        checked = buyer.inspect_update(role, need, _json(folder / "proof.json"))
+        _require(
+            status == checked and status["receipt_id"] == booked["receipt_id"],
+            "Household and store receipts differ.",
+        )
+    practice._alternative_buyer(
+        buyers[0], "status", "--save-handoff", "pending.json", error="not yet recorded a handoff"
+    )
+    _require(not (buyers[0] / "pending.json").exists(), "An unfinished pickup gained a handoff.")
+    return booked["receipt_id"]
+
+
+async def _relay(coordinator, seller, buyers, supplier, final):
+    """Restart both services and collect the same signed count through three buyer agents."""
+    group = revised(
+        market.Round.from_dict(_json(coordinator / "round.json")),
+        _json(coordinator / "option.json"),
+    )
+    hub = Identity.load(coordinator / "identity.key")
+    async with listen(
+        supplier.round, supplier.identity, (hub.public_key,), supplier.handle, seller / "tls"
+    ) as shop:
+        agent = Coordinator(
+            group, hub, {supplier.identity.public_key: shop}, coordinator / "journal.db.pickup"
+        )
+        async with listen(
+            group, hub, group.buyers, agent.handle, coordinator / "tls"
+        ) as endpoint:
+            for folder in buyers:
+                role = market.Round.from_dict(_json(folder / "buyer-alternative.json"))
+                owner = Identity.load(folder / "identity.key")
+                need = decode_message((folder / "alternative-need.json").read_bytes())
+                _, proof = await buyer.contact(role, owner, endpoint, need, "status")
+                statement = await buyer.collection(role, owner, endpoint, need, proof)
+                _require(statement == final, "A household received different supplier evidence.")
+                _write(folder / "handoff.json", statement)
+
+
+def _check_accounts(buyers, observed, unit_price):
+    from aitwin.vault import Vault
+
+    gains = []
+    for folder, units, received in zip(buyers, practice._UNITS, _HANDOUT, strict=True):
+        role = market.Round.from_dict(_json(folder / "buyer-alternative.json"))
+        need = decode_message((folder / "alternative-need.json").read_bytes())
+        proof = _json(folder / "proof.json")
+        stamp = observed.timestamp()
+        fields = dict(
+            received=received,
+            paid_minor=unit_price * received,
+            extra_minor=30,
+            observed_at=observed.isoformat(),
+            on_hand=units // 3 + received,
+            handoff=decode_message((folder / "handoff.json").read_bytes()),
+            now=stamp,
+        )
+        preview = outcomes.preview(role, need, proof, **fields)
+        path = folder / "inventory.vault"
+        with Vault.open(path, practice._VAULT_PASSPHRASE) as vault:
+            note, inserted = outcomes.save(
+                vault, role, need, proof, confirm=preview["preview_id"], **fields
+            )
+        with Vault.open(path, practice._VAULT_PASSPHRASE) as vault:
+            result = outcomes.read(vault.get(note), now=stamp)
+        gains.append(result["net_vs_reference_minor"])
+        _require(
+            result["quoted_unit_minor"] == unit_price
+            and inserted
+            and result["handoff"]["collected"] == sum(_HANDOUT)
+            and result["received"] == received,
+            "The encrypted household account is inconsistent.",
+        )
+    return gains
+
+
+def _finish(folder, pk, receipt_id, now):
+    """Exercise staff confirmation at the simulated pickup time."""
+    from django.core.management import execute_from_command_line
+
+    output = folder / "final.json"
+    args = [
+        "manage.py",
+        "humanai_shop",
+        "finish",
+        "--round",
+        str(folder / "round.json"),
+        "--alternative",
+        str(folder / "option.json"),
+        "--key",
+        str(folder / "identity.key"),
+        "--supply",
+        str(folder / "policy.json"),
+        "--stockrecord",
+        str(pk),
+        "--confirm",
+        receipt_id,
+        "--collected",
+        str(sum(_HANDOUT)),
+        "--output",
+        str(output),
+    ]
+    summary = StringIO()
+    with patch("humanai_coordination.handoff.time", return_value=now), redirect_stdout(summary):
+        execute_from_command_line(args)
+    signed = decode_message(output.read_bytes())
+    _require(json.loads(summary.getvalue()) == signed["payload"], "Shop and staff counts differ.")
+    return signed
+
+
+def verify(root):
+    coordinator, seller, key, buyers, day, inventories, _ = practice._setup(root)
+    policy = _json(seller / "policy.json")
+    baseline = market.Supply.from_dict(policy)
+    policy["pickup_floor"]["shortfall_units"] = 6
+    (seller / "policy.json").write_text(json.dumps(policy), encoding="utf8")
+    pk = oscar_lab.create(seller / "store.db")
+
+    from oscar.core.loading import get_model
+
+    from humanai_coordination.oscar_store.supplier import OscarSupplier
+
+    # Represent an unrelated ordinary customer allocation on exactly this SKU.
+    stock = get_model("partner", "StockRecord").objects.get(pk=pk)
+    stock.allocate(10)
+    with _running(
+        seller,
+        "serve",
+        "oscar",
+        "--stockrecord",
+        str(pk),
+        "--supply",
+        "policy.json",
+        "--alternative",
+        "option.json",
+        program=_SHOP,
+    ) as port:
+        _write(coordinator / "suppliers.json", {key: _route(port, "supplier.pem")})
+        with _running(
+            coordinator,
+            "coordinator",
+            "host",
+            "--routes",
+            "suppliers.json",
+            "--journal",
+            "journal.db",
+            "--alternative",
+            "option.json",
+        ) as port:
+            for folder in buyers:
+                _write(folder / "coordinator.json", _route(port, "coordinator.pem"))
+            receipt_id = _exchange(buyers, seller, key, pk, day, inventories)
+
+    # After the services stop, reopen the shop's booking with the supplier's key.
+    role = revised(
+        market.Round.from_dict(_json(seller / "round.json")), _json(seller / "option.json")
+    )
+    supplier = OscarSupplier(
+        role,
+        Identity.load(seller / "identity.key"),
+        market.Supply.from_dict(_json(seller / "policy.json")),
+        pk,
+    )
+    now = role.pickup.starts_at + 1
+    final = _finish(seller, pk, receipt_id, now)
+    retry = supplier.finish(confirm=receipt_id, collected=sum(_HANDOUT), now=now + 1)
+    _require(message_id(final) == message_id(retry), "Pickup retry changed the evidence.")
+    report = supplier.report(now=now + 1)
+    _require(
+        report["group_units"] == dict(open=0, held=0, collected=66, released=6),
+        "Incorrect final group totals.",
+    )
+    shop = oscar_lab.stock_report()
+    _require(
+        shop["num_in_stock"] == 34
+        and shop["num_allocated"] == 10
+        and shop["net_stock_level"] == 24,
+        "The shop failed to preserve the other customer's allocation.",
+    )
+    observed = datetime.combine(
+        day + timedelta(days=1), datetime.min.time(), tzinfo=UTC
+    ) + timedelta(hours=12)
+    # Advance only the handoff timestamp check to the simulated pickup time.
+    with patch("humanai_coordination.handoff.time", return_value=now + 2):
+        asyncio.run(_relay(coordinator, seller, buyers, supplier, final))
+    booking = next(row for row in report["pickups"] if row.get("receipt_id") == receipt_id)
+    price = booking["unit_minor"]
+    collected = report["group_units"]["collected"]
+    reference_price = baseline.price(role, booking["quantity"])
+    household_gains = _check_accounts(buyers, observed, price)
+
+    def seller_gain(unit):
+        floor = baseline.pickup_floor
+        return (
+            collected * (unit - baseline.unit_cost_minor)
+            - role.pickup.handoffs * floor.handling_minor
+            - floor.outside_surplus_minor
+        )
+
+    _require(
+        seller_gain(reference_price) < 0 < seller_gain(price) and min(household_gains) > 0,
+        "Unexpected gains at the same partial pickup.",
+    )
+    public = (seller / "store.db").read_bytes()
+    for folder in buyers:
+        _require(
+            Identity.load(folder / "identity.key").public_key.encode() not in public,
+            "An individual buyer reached the store database.",
+        )
+    return {
+        "synthetic": True,
+        "protocol": "oscar-pickup-v1",
+        "backend": "django-oscar",
+        "currency": role.currency,
+        "planned_shortfall": supplier.supply.pickup_floor.shortfall_units,
+        "unit_price_minor": price,
+        "seller_gain_minor": seller_gain(price),
+        "household_gains_minor": household_gains,
+        "counterfactual_without_shortfall": {
+            "unit_price_minor": reference_price,
+            "seller_gain_at_same_collection_minor": seller_gain(reference_price),
+        },
+        "initial_stock": 100,
+        "ordinary_allocation": 10,
+        "group_request": 72,
+        "held_after_approval": 72,
+        "net_stock_during_hold": 18,
+        "collected": report["group_units"]["collected"],
+        "released": report["group_units"]["released"],
+        "on_hand_after": shop["num_in_stock"],
+        "ordinary_allocation_after": shop["num_allocated"],
+        "net_stock_after": shop["net_stock_level"],
+        "owner_reported_units": list(_HANDOUT),
+        "verified_owner_vaults": len(buyers),
+        "signed_handoffs_retrieved": len(buyers),
+        "same_handoff_on_retry": True,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="humanai-store-") as directory:
+        try:
+            result = verify(Path(directory))
+        finally:
+            from django.db import connections
+
+            connections.close_all()
+    if args.check:
+        path = Path(__file__).resolve().parents[1] / "research" / "oscar.json"
+        _require(result == _json(path), "Oscar pickup results changed.")
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

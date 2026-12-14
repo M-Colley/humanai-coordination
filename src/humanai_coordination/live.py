@@ -11,7 +11,7 @@ from websockets.exceptions import WebSocketException
 
 from .agents import Coordinator, Supplier
 from .alternatives import paired
-from .buyer import contact
+from .buyer import collection, contact
 from .cli import _configuration, _message, _require_new, _write_message
 from .market import Round, Supply, _shape
 from .messages import Identity
@@ -58,6 +58,11 @@ def _parser():
             cmd.add_argument("--proof", type=Path, help="save the signed reply to a new file")
             if name == "status":
                 cmd.add_argument(
+                    "--save-handoff",
+                    type=Path,
+                    help="fetch a supplier-signed pickup count and save it to a new file",
+                )
+                cmd.add_argument(
                     "--save-alternative",
                     type=Path,
                     help="save verified alternative as a new local buyer round",
@@ -93,14 +98,28 @@ async def _run(args):
     else:
         if args.proof:
             _require_new(args.proof)
+        if getattr(args, "save_handoff", None):
+            _require_new(args.save_handoff)
+            if args.save_alternative or (
+                args.proof and args.proof.resolve() == args.save_handoff.resolve()
+            ):
+                raise ValueError("Choose a separate handoff file for an existing reservation.")
+        route = Endpoint.from_dict(_configuration(args.route), args.route.parent)
+        need = None if args.command == "decline-pickup" else _message(args.need)
         summary, update = await contact(
             round_,
             key,
-            Endpoint.from_dict(_configuration(args.route), args.route.parent),
-            None if args.command == "decline-pickup" else _message(args.need),
+            route,
+            need,
             args.command,
             confirm=getattr(args, "confirm", None),
         )
+        if getattr(args, "save_handoff", None):
+            statement = await collection(round_, key, route, need, update)
+            if statement is None:
+                raise ValueError("The shop has not yet recorded a handoff.")
+            _write_message(args.save_handoff, statement)
+            summary["handoff"] = statement["payload"]
         if args.proof:
             _write_message(args.proof, update)
         if getattr(args, "save_alternative", None):

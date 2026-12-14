@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "protocol": "oscar-pickup-v1",
+  "backend": "django-oscar",
+  "currency": "GBP",
+  "planned_shortfall": 6,
+  "unit_price_minor": 27,
+  "seller_gain_minor": 28,
+  "household_gains_minor": [
+    18,
+    6,
+    18
+  ],
+  "counterfactual_without_shortfall": {
+    "unit_price_minor": 26,
+    "seller_gain_at_same_collection_minor": -38
+  },
+  "initial_stock": 100,
+  "ordinary_allocation": 10,
+  "group_request": 72,
+  "held_after_approval": 72,
+  "net_stock_during_hold": 18,
+  "collected": 66,
+  "released": 6,
+  "on_hand_after": 34,
+  "ordinary_allocation_after": 10,
+  "net_stock_after": 24,
+  "owner_reported_units": [
+    24,
+    18,
+    24
+  ],
+  "verified_owner_vaults": 3,
+  "signed_handoffs_retrieved": 3,
+  "same_handoff_on_retry": true
+}

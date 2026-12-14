@@ -1,6 +1,4 @@
 import json
-import os
-import sys
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -15,16 +13,8 @@ from humanai_coordination.transport import Endpoint
 
 
 @pytest.fixture
-def display():
-    tk = pytest.importorskip("tkinter")
-    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
-        pytest.skip("Run under xvfb-run or provide a graphical display.")
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        yield root
-    finally:
-        root.destroy()
+def display(root):
+    return root
 
 
 @pytest.fixture

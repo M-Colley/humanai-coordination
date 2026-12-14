@@ -2,8 +2,10 @@
 
 from datetime import UTC, datetime
 
-from .console import _price
+from .cli import _message
+from .console import _handoff_text, _price
 from .experience import replay
+from .messages import message_id
 
 
 def _repeat(report, limit):
@@ -27,11 +29,12 @@ def _repeat(report, limit):
 
 
 class OutcomeDialog:
-    def __init__(self, parent, owner, need, proof):
+    def __init__(self, parent, owner, need, proof, *, handoff=None, handoff_path=None):
         import tkinter as tk
         from tkinter import ttk
 
         self.owner, self.need, self.proof = owner, need, proof
+        self.handoff, self.handoff_path = handoff, handoff_path
         self.simulated_time = getattr(owner, "simulated_time", None)
         self._timer = self.reviewed = self.pending = None
         self.window = window = tk.Toplevel(parent)
@@ -58,9 +61,13 @@ class OutcomeDialog:
             if self.simulated_time
             else "Use your count after pickup. Include every new unit in stock since your last tally."
         )
-        ttk.Label(frame, text=notice, wraplength=width).grid(
-            row=1, column=0, columnspan=2, sticky="ew", pady=(6, 10)
-        )
+        if handoff is not None:
+            notice = (
+                _handoff_text(handoff)
+                + "\nEnter the units your household received and your final count."
+            )
+        self.notice = ttk.Label(frame, text=notice, wraplength=width)
+        self.notice.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 10))
         self.entries = {}
         stamp = self.simulated_time or datetime.now(UTC).replace(microsecond=0)
         fields = [
@@ -82,6 +89,11 @@ class OutcomeDialog:
             "Save for recall adds your count, costs and signed reservation to this encrypted Twin. "
             "The other agents receive no report."
         )
+        if handoff is not None:
+            consent = (
+                "Save for recall stores your household report, signed reservation and group "
+                "handoff in this encrypted Twin. Other agents receive no report."
+            )
         ttk.Label(frame, text=consent, wraplength=width).grid(
             row=8, column=0, columnspan=2, sticky="ew", pady=(10, 6)
         )
@@ -131,6 +143,8 @@ class OutcomeDialog:
             self._edit("Review your changes before saving.")
             return
         fields = {}
+        if self.handoff is not None:
+            fields["handoff"] = self.handoff
         if self.simulated_time:
             fields["now"] = self.simulated_time.timestamp()
         try:
@@ -165,6 +179,17 @@ class OutcomeDialog:
         )
 
     def save(self):
+        if self.handoff is not None:
+            try:
+                current = _message(self.handoff_path)
+                unchanged = message_id(current) == message_id(self.handoff)
+            except (OSError, ValueError):
+                unchanged = False
+            if not unchanged:
+                self._edit(
+                    "Handoff file changed. Check the handoff and refresh status before saving."
+                )
+                return
         self.save_button.configure(state="disabled")
         self.review_button.configure(state="disabled")
         self.close_button.configure(state="disabled")

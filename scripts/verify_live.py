@@ -72,14 +72,13 @@ def _server_port(directory, command, process, output, errors):
 
 
 @contextmanager
-def _running(directory, command, log, *arguments):
+def _running(directory, command, log, *arguments, program=("-m", _LIVE)):
     output, errors = (directory / f"{log}.{suffix}" for suffix in ("stdout", "stderr"))
     with output.open("xb") as out, errors.open("xb") as err:
         process = subprocess.Popen(
             [
                 sys.executable,
-                "-m",
-                _LIVE,
+                *program,
                 command,
                 *_ROLE,
                 "--tls",

@@ -2,6 +2,8 @@
 
 A supplier can use signed group requests to estimate demand for one item, region, and currency. The plan uses the supplier's configured total stock and the signed reservation receipts recorded in its ledger. The output contains group quantities, prices, and round identifiers. It omits individual needs, buyer identities, buyer price caps, and approval messages.
 
+The optional [Django Oscar workflow](oscar.md#review-demand-and-close-a-pickup) reads the store's existing allocations, reports group holds and tracks collected and released quantities. The [supplier pricing example](oscar.md#test-whether-each-party-gains) tests a shortfall of six units.
+
 ## Plan staffed pickup windows
 
 Run `humanai-live plan --round round.json --key supplier.key --supply policy.json --ledger stock.db` in the supplier directory. The [pickup workflow](pickup.md) adds `pickup_windows` when the ledger or eligible inquiries contain scheduled pickups. The plan groups records by exact start time, end time and site. Overlapping windows remain distinct. Each row separates booked units and handoffs from open units and handoffs. A closed request, expired request or conflicting unbooked revision contributes zero open handoffs.

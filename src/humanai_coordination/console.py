@@ -11,7 +11,7 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
 
-from . import buyer, experience, household, market
+from . import buyer, experience, handoff, household, market
 from .cli import _configuration, _message, _write_message
 from .messages import Identity, message_id
 from .transport import Endpoint
@@ -141,6 +141,11 @@ def _deadline(timestamp):
         return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     except (OverflowError, OSError, ValueError):
         return f"Unix time {timestamp}"
+
+
+def _handoff_text(message):
+    group = message["payload"]
+    return f"Verified group handoff  |  {group['collected']} collected  |  {group['released']} released"
 
 
 def _price(amount, currency):
@@ -282,7 +287,7 @@ def _history_matches(first, second):
 class OwnerConsole:
     """Present one buyer's local forecast, explicit decisions, and verified status."""
 
-    def __init__(self, root, owner, need=None):
+    def __init__(self, root, owner, need=None, *, handoff_path=None):
         import tkinter as tk
         from tkinter import font, ttk
 
@@ -294,6 +299,8 @@ class OwnerConsole:
         self.preview = None
         self.summary = None
         self._proof = None
+        self.handoff_path = handoff_path
+        self.handoff = None
         self._busy = False
         self._results = SimpleQueue()
         self._timer = None
@@ -365,7 +372,16 @@ class OwnerConsole:
         self.minimum = tk.StringVar()
         self.pickup_info = tk.StringVar()
         self.cost_inputs = []
-        if owner.round.pickup:
+        if handoff_path:
+            self.title_label.configure(text="Review a group pickup")
+            self.disclosure.configure(
+                text="Refresh status sends your signed status request to the coordinator. "
+                "The signed handoff and your household report stay on this device."
+            )
+            ttk.Label(
+                frame, textvariable=self.pickup_info, style="Owner.Section.TLabel", wraplength=475
+            ).grid(column=0, row=4, sticky="w", pady=(0, 10))
+        elif owner.round.pickup:
             self.disclosure.configure(
                 text=_DISCLOSURE
                 + " All agents see the pickup site, time window and handoff count. Your additional cost stays local."
@@ -451,7 +467,17 @@ class OwnerConsole:
             if need
             else "Inspect the forecast and sharing details before joining."
         )
-        if need:
+        if handoff_path:
+            self.status.set(
+                "Your saved request is verified. Refresh its status to check the handoff file."
+            )
+            for key, button in self.buttons.items():
+                if key not in ("status", "outcome"):
+                    button.grid_remove()
+            actions.columnconfigure(2, weight=0, uniform="")
+            self.buttons["status"].grid(row=0, column=0)
+            self.buttons["outcome"].grid(row=0, column=1)
+        elif need:
             self._read_saved_history()
         self.render()
         self.details.focus_set()
@@ -619,10 +645,18 @@ class OwnerConsole:
             and not self.summary.get("approved"),
             "withdraw": can_decline or phase in _WITHDRAW_PHASES,
         }
+        if self.handoff_path:
+            enabled = {action: action == "status" and saved for action in enabled}
         if "outcome" in self.buttons:
-            enabled["outcome"] = phase == "reserved" and self._proof is not None
+            enabled["outcome"] = (
+                phase == "reserved"
+                and self._proof is not None
+                and (not self.handoff_path or self.handoff is not None)
+            )
             shown, hidden = (
-                ("outcome", "alternative") if enabled["outcome"] else ("alternative", "outcome")
+                ("outcome", "alternative")
+                if self.handoff_path or enabled["outcome"]
+                else ("alternative", "outcome")
             )
             self.buttons[hidden].grid_remove()
             self.buttons[shown].grid()
@@ -644,6 +678,12 @@ class OwnerConsole:
             self.headline.set(
                 self.headline.get()
                 + f"\nLowest net saving across selected pickups {_price(lowest, round_.currency)}{note}"
+            )
+        if self.handoff_path:
+            self.headline.set(
+                _handoff_text(self.handoff)
+                if self.handoff
+                else "Refresh status to verify the group handoff."
             )
         if saved:
             need = self.need["payload"]
@@ -668,6 +708,8 @@ class OwnerConsole:
             )
         if self.summary and self.summary.get("receipt_id") is not None:
             verification.append(f"Receipt ID {self.summary['receipt_id']}")
+        if self.handoff:
+            verification.append(f"Group handoff ID {message_id(self.handoff)}")
         text = [
             *_outcome_lines(self.summary),
             "Round details",
@@ -686,7 +728,7 @@ class OwnerConsole:
                 "You declined before joining the revised round.",
                 f"Refusal ID {self.summary['decline_id']}",
             ]
-        if phase == "no_deal" and "alternative" in self.summary:
+        if phase == "no_deal" and "alternative" in self.summary and not self.handoff_path:
             proposed = market.Round.from_dict(self.summary["alternative"])
             text = [
                 "Available alternative",
@@ -697,7 +739,7 @@ class OwnerConsole:
             ]
         if enabled.get("outcome"):
             text.insert(0, "After pickup, record actual counts and costs privately in your Twin.")
-        if pickup:
+        if pickup and not self.handoff_path:
             text.append("Your expenses stay local. The derived limit goes to the coordinator.")
         if verification:
             text.extend(["", "Verification details", *verification])
@@ -730,7 +772,14 @@ class OwnerConsole:
                     "Record the actual count once pickup starts. Your reservation is verified."
                 )
                 return
-            self.outcome_dialog = OutcomeDialog(self.root, self.owner, self.need, self._proof)
+            self.outcome_dialog = OutcomeDialog(
+                self.root,
+                self.owner,
+                self.need,
+                self._proof,
+                handoff=self.handoff,
+                handoff_path=self.handoff_path,
+            )
             return
         if action == "alternative":
             self._change_round()
@@ -795,6 +844,7 @@ class OwnerConsole:
         self._busy = False
         self.need = need
         self._proof = proof if result and result.get("phase") == "reserved" else None
+        self.handoff = None
         if action == "history_changed":
             self.history = self.preview = None
             self.history_error = "Pickup history changed. Reopen to review current outcomes."
@@ -820,9 +870,25 @@ class OwnerConsole:
             self.summary = result
             self.status.set(
                 "No deal. You can review another pickup without joining."
-                if "alternative" in result
+                if "alternative" in result and not self.handoff_path
                 else _PHASES[result["phase"]]
             )
+            if self.handoff_path and self._proof:
+                signed = self._proof["payload"]["result"]
+                try:
+                    message = _message(self.handoff_path)
+                    handoff.verify(
+                        self.owner.round, signed["reservation"], signed["receipt"], message
+                    )
+                except (ValueError, OSError):
+                    self.status.set(
+                        "Could not verify the handoff. Check the file and refresh status."
+                    )
+                else:
+                    self.handoff = message
+                    self.status.set(
+                        "The supplier signed the group handoff. Report your household count separately."
+                    )
         self.render()
 
 
@@ -834,6 +900,11 @@ def _parser():
     source.add_argument("--inventory", type=Path, help="owner-local inventory for a new need")
     source.add_argument("--vault", type=Path, help="encrypted Twin inventory")
     parser.add_argument("--ids", nargs="+", help="selected stock note IDs in date order")
+    parser.add_argument(
+        "--handoff",
+        type=Path,
+        help="review a signed pickup from a saved need and report it in your vault",
+    )
     parser.add_argument(
         "--outcomes", nargs="+", help="Use these selected outcome IDs for a new pickup forecast"
     )
@@ -863,7 +934,10 @@ def _launch(args, stack):
         identity = Identity.load(args.key)
         if identity.public_key not in round_.buyers:
             raise ValueError("Use the buyer's own round and key.")
-        if bool(args.vault) != bool(args.ids):
+        if args.handoff:
+            if not args.vault or round_.pickup is None:
+                raise ValueError("Use --handoff with a Twin vault and pickup round.")
+        elif bool(args.vault) != bool(args.ids):
             raise ValueError("Use --vault and --ids together.")
         prices = {field: getattr(args, field) for field in _PRICE_FIELDS}
         if args.outcomes is not None:
@@ -887,6 +961,8 @@ def _launch(args, stack):
             },
         )
         need = owner.existing_need()
+        if args.handoff and need is None:
+            raise ValueError("Choose your saved pickup need to verify a handoff.")
         if need is None and (
             not (args.inventory or args.vault) or any(value is None for value in prices.values())
         ):
@@ -906,7 +982,7 @@ def _launch(args, stack):
                 root.destroy()
                 return 0
             try:
-                source = stack.enter_context(stock_notes(args.vault, args.ids, password))
+                source = stack.enter_context(stock_notes(args.vault, args.ids or (), password))
             except Exception:
                 root.destroy()
                 raise
@@ -914,7 +990,7 @@ def _launch(args, stack):
                 del password
             owner = replace(owner, source=source)
             root.deiconify()
-        OwnerConsole(root, owner, need)
+        OwnerConsole(root, owner, need, handoff_path=args.handoff)
         root.mainloop()
     except (OSError, ValueError, tk.TclError) as exc:
         print(f"Owner console could not open. {exc}", file=sys.stderr)
