@@ -172,7 +172,14 @@ def main(argv=None):
         action="store_true",
         help="select encrypted practice counts with --twin",
     )
+    parser.add_argument(
+        "--unanimous",
+        action="store_true",
+        help="require each pinned buyer signature for a pickup",
+    )
     args = parser.parse_args(argv)
+    if args.unanimous and not args.pickup:
+        parser.error("--unanimous requires --pickup")
     if args.choose_counts and not args.twin:
         parser.error("--choose-counts requires --twin")
     if args.pool and not args.pickup:
@@ -192,7 +199,9 @@ def main(argv=None):
                 from .pickup_practice import practice_owner
 
                 owner = stack.enter_context(
-                    practice_owner(Path(temp), encrypted=args.twin, pool=args.pool)
+                    practice_owner(
+                        Path(temp), encrypted=args.twin, pool=args.pool, unanimous=args.unanimous
+                    )
                 )
             else:
                 owner = DemoOwner(Path(temp))

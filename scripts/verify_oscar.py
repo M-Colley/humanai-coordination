@@ -110,7 +110,18 @@ def _exchange(buyers, seller, key, pk, day, inventories, pool):
     for folder, need, terms in zip(buyers, needs, reviewed, strict=True):
         status = practice._alternative_buyer(folder, "status", "--proof", "proof.json")
         role = market.Round.from_dict(_json(folder / "buyer-alternative.json"))
-        checked = buyer.inspect_update(role, need, _json(folder / "proof.json"))
+        proof = _json(folder / "proof.json")
+        checked = buyer.inspect_update(role, need, proof)
+        if role.approval_keys:
+            reservation = proof["payload"]["result"]["reservation"]
+            certificate = reservation["payload"]["consent"]
+            _require(
+                checked["verified_approvals"] == len(buyers)
+                and len(certificate["approvals"]) == len(buyers)
+                and certificate["plan_id"] == terms["plan_id"] == reviewed[0]["plan_id"]
+                and terms["pool"]["allocation_id"] == terms["plan_id"],
+                "A household missed or approved a different group plan.",
+            )
         _require(
             status == checked
             and checked["terms"] == terms
@@ -359,11 +370,14 @@ def _finish(folder, pk, receipt_id, now, collected):
     return signed
 
 
-def verify(root, *, pool=False):
+def verify(root, *, pool=False, unanimous=False):
+    pool = pool or unanimous
     # Assign the six missed units to the smallest household in the shared cost case.
     handout = (24, 12, 30) if pool else (24, 18, 24)
     expense = _POOL if pool else None
-    coordinator, seller, key, buyers, day, inventories, _ = practice._setup(root, pool=expense)
+    coordinator, seller, key, buyers, day, inventories, _ = practice._setup(
+        root, pool=expense, unanimous=unanimous
+    )
     _require("pool" not in _json(seller / "option.json"), "The store received the cost policy.")
     policy = _json(seller / "policy.json")
     baseline = market.Supply.from_dict(policy)
@@ -463,9 +477,24 @@ def verify(root, *, pool=False):
     )
     public = (seller / "store.db").read_bytes()
     for folder in buyers:
+        present = Identity.load(folder / "identity.key").public_key.encode() in public
         _require(
-            Identity.load(folder / "identity.key").public_key.encode() not in public,
-            "An individual buyer reached the store database.",
+            present == unanimous, "The stored verification keys differ from the consent mode."
+        )
+    if unanimous:
+        _require(
+            all(
+                field not in public
+                for field in (
+                    b'"opening"',
+                    b'"commitments"',
+                    b'"max_unit_minor"',
+                    b'"reference_unit_minor"',
+                    b'"stock-count"',
+                    b'"minimum_gain_minor"',
+                )
+            ),
+            "A private commitment opening or buyer term reached the store database.",
         )
     if pool:
         _require(len(charges) == len(buyers), "A signed expense share is missing.")
@@ -476,14 +505,25 @@ def verify(root, *, pool=False):
                     b'"pool"',
                     b'"expense_minor"',
                     b'"share_minor"',
-                    charges[0]["allocation_id"].encode(),
+                    *((charges[0]["allocation_id"].encode(),) if not unanimous else ()),
                 )
             ),
             "The store retained household expense data.",
         )
     return {
         "synthetic": True,
-        "protocol": "oscar-pool-v1" if pool else "oscar-pickup-v1",
+        "protocol": "oscar-consent-v1"
+        if unanimous
+        else ("oscar-pool-v1" if pool else "oscar-pickup-v1"),
+        **(
+            {
+                "approvals_verified_per_household": len(buyers),
+                "store_retained_pinned_keys": True,
+                "same_plan_verified": True,
+            }
+            if unanimous
+            else {}
+        ),
         "backend": "django-oscar",
         "currency": role.currency,
         "planned_shortfall": supplier.supply.pickup_floor.shortfall_units,
@@ -521,16 +561,25 @@ def main():
         action="store_true",
         help="share a fixed pickup expense under a six-unit shortfall",
     )
+    parser.add_argument(
+        "--unanimous",
+        action="store_true",
+        help="verify every household approval for a shared expense",
+    )
     args = parser.parse_args()
     with TemporaryDirectory(prefix="humanai-store-") as directory:
         try:
-            result = verify(Path(directory), pool=args.pool)
+            result = verify(Path(directory), pool=args.pool, unanimous=args.unanimous)
         finally:
             from django.db import connections
 
             connections.close_all()
     if args.check:
-        filename = "oscar-pool.json" if args.pool else "oscar.json"
+        filename = (
+            "oscar-consent.json"
+            if args.unanimous
+            else ("oscar-pool.json" if args.pool else "oscar.json")
+        )
         path = Path(__file__).resolve().parents[1] / "research" / filename
         _require(result == _json(path), "Oscar pickup results changed.")
     print(json.dumps(result, indent=2))

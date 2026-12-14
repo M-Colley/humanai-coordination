@@ -164,7 +164,7 @@ def confirm(group, hub, owners, orders, proposals):
     return market.finalize(group, hub, orders, proposals, approvals)
 
 
-async def run(root):
+async def run(root, *, unanimous=False):
     now = int(time())
     quantities = (24, 18, 30)
     hub, seller = Identity.generate(), Identity.generate()
@@ -180,6 +180,7 @@ async def run(root):
         (seller.public_key,),
         market.Pickup("store", now + 600, now + 1800, 1),
         market.CostPool(90, 6),
+        approval_keys=tuple(sorted(p.public_key for p in owners)) if unanimous else (),
     )
     shop = Supplier(
         replace(group, buyers=(), pool=None),
@@ -247,12 +248,30 @@ async def run(root):
                     "reference_unit_minor",
                     "share_minor",
                     "pool_id",
+                    "opening",
+                    "commitments",
                 )
             ),
             "Private information in booking",
         )
         await expect_invalid(send, pack(Role.ROLE_USER, signed, reservation, quote))
         require(shop.report()["inventory"]["booked_units"] == 0, "Out-of-order parts held stock")
+        if unanimous:
+            from copy import deepcopy
+
+            # A valid coordinator signature alone cannot authorize the hold.
+            altered = deepcopy(reservation["payload"])
+            altered["consent"]["approvals"].pop()
+            incomplete = hub.sign("reservation", group.round_id, altered, seller.public_key)
+            await expect_invalid(
+                send,
+                pack(Role.ROLE_USER, signed, quote, incomplete, context_id=response.context_id),
+            )
+            require(
+                shop.report()["inventory"]["booked_units"] == 0,
+                "An incomplete group reserved stock",
+            )
+            require(len({r["plan_id"] for r in reviews}) == 1, "Buyers reviewed different plans")
         first = await send(packet)
         (receipt,) = unpack(first, Role.ROLE_AGENT, ("receipt",))
         claims = ledger.verify_receipt(group, reservation, receipt)
@@ -275,7 +294,15 @@ async def run(root):
 
     return {
         "sdk": version("a2a-sdk"),
-        "protocol": "a2a-aggregate-pickup-v1",
+        "protocol": "a2a-consent-v1" if unanimous else "a2a-aggregate-pickup-v1",
+        **(
+            {
+                "missing_signature_rejected_by_supplier": True,
+                "verified_signatures": len(group.approval_keys),
+            }
+            if unanimous
+            else {}
+        ),
         "rpc": "SendMessage",
         "transport": "gRPC over loopback TLS",
         "structured_quantity_type": type(data["payload"]["quantity"]).__name__,
@@ -300,11 +327,15 @@ async def run(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--unanimous", action="store_true", help="require household signatures at the shop"
+    )
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        result = asyncio.run(run(Path(tmp)))
+        result = asyncio.run(run(Path(tmp), unanimous=args.unanimous))
     if args.check:
-        target = Path(__file__).resolve().parents[1] / "research" / "a2a-pickup.json"
+        filename = "a2a-consent.json" if args.unanimous else "a2a-pickup.json"
+        target = Path(__file__).resolve().parents[1] / "research" / filename
         require(result == json.loads(target.read_text(encoding="utf-8")), "Results changed")
     print(json.dumps(result, indent=2))
 

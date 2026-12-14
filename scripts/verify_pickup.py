@@ -108,7 +108,7 @@ def _sign(directory, units, day, ids, *, alternative=False):
     return need
 
 
-def _setup(root, *, pool=None):
+def _setup(root, *, pool=None, unanimous=False):
     coordinator = root / "coordinator"
     supplier = root / "supplier"
     buyers = [root / f"buyer-{number}" for number in range(1, 4)]
@@ -124,6 +124,8 @@ def _setup(root, *, pool=None):
         "suppliers": [supplier_key],
         "pickup": {**pickup, "handoffs": 3},
     }
+    if unanimous:
+        original["approval_keys"] = sorted(owners)
     alternative = {
         "round_id": _OPTION,
         "expires_at": now + 600,

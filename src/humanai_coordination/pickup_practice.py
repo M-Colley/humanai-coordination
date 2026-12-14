@@ -30,7 +30,7 @@ class PracticeOwner(_Owner):
 
 
 class PickupPractice:
-    def __init__(self, folder, *, pool=False):
+    def __init__(self, folder, *, pool=False, unanimous=False):
         self.folder = folder
         self.owner = Identity.generate()
         self.peers = [Identity.generate(), Identity.generate()]
@@ -49,6 +49,8 @@ class PickupPractice:
             (self.supplier.public_key,),
             market.Pickup("market-square", deadline + 1800, deadline + 5400, 3),
         )
+        if unanimous:
+            self.group = replace(self.group, approval_keys=tuple(sorted(self.group.buyers)))
         self.child = replace(
             self.group,
             round_id="practice-shared",
@@ -163,7 +165,11 @@ class PickupPractice:
                         f"handling compared with three individual sales is {change}p."
                     )
             elif outcome["phase"] == "review":
-                outcome["simulation"] = "The other households approved. You can still withdraw."
+                outcome["simulation"] = (
+                    "You can withdraw before reservation. The group would need a new round."
+                    if owner.round.approval_keys
+                    else "The other households approved. You can still withdraw."
+                )
             elif "alternative" in outcome:
                 outcome["simulation"] = (
                     "Separate handoffs would cost 30p per unit. A single handoff could reduce the price."
@@ -174,8 +180,8 @@ class PickupPractice:
 
 
 @contextmanager
-def practice_owner(folder, encrypted=False, *, pool=False):
-    session = PickupPractice(folder, pool=pool)
+def practice_owner(folder, encrypted=False, *, pool=False, unanimous=False):
+    session = PickupPractice(folder, pool=pool, unanimous=unanimous)
     today = datetime.now(UTC).date()
     counts = tuple(
         household.StockCount(today - timedelta(days=d), 12 + 4 * d, 0) for d in (9, 6, 3, 0)

@@ -40,7 +40,9 @@ def database(tmp_path_factory):
     return path
 
 
-@pytest.mark.parametrize("scenario", ["rollback", "competition", "drift", "remap", "restart"])
+@pytest.mark.parametrize(
+    "scenario", ["rollback", "competition", "drift", "remap", "restart", "approval"]
+)
 def test_pickup_transactions(scenario, database, tmp_path):
     path = tmp_path / "stock.db"
     shutil.copyfile(database, path)
@@ -171,11 +173,13 @@ def _parent(agent):
     return OscarSupplier(original, agent.identity, POLICY, 1)
 
 
-def _trade(seller, round_id="round-1", *, previous=None):
+def _trade(
+    seller, round_id="round-1", *, previous=None, coordinator=None, policy=POLICY, certified=False
+):
     """Ask the real shop for a quote, then gather signed approvals for 72 units."""
     from humanai_coordination.oscar_store.supplier import OscarSupplier
 
-    coordinator = Identity.generate()
+    coordinator = coordinator or Identity.generate()
     buyers = (Identity.generate(), Identity.generate(), Identity.generate())
     group = market.Round(
         round_id,
@@ -188,7 +192,9 @@ def _trade(seller, round_id="round-1", *, previous=None):
         (seller.public_key,),
         market.Pickup("market", PICKUP, PICKUP + 3600, 1, previous),
     )
-    agent = OscarSupplier(replace(group, buyers=()), seller, POLICY, 1)
+    if certified:
+        group = replace(group, approval_keys=tuple(sorted(group.buyers)))
+    agent = OscarSupplier(replace(group, buyers=()), seller, policy, 1)
     if previous:
         _parent(agent).respond(group.coordinator, {"close": previous}, now=NOW)
     needs = [
@@ -222,6 +228,69 @@ def _stock(physical, allocated):
     record = _record()
     assert (record.num_in_stock, record.num_allocated) == (physical, allocated)
     assert record.net_stock_level == physical - allocated
+
+
+def _approval():
+    from humanai_coordination.oscar_store.models import GroupPickup
+    from humanai_coordination.oscar_store.supplier import OscarSupplier
+
+    coordinator, seller = Identity.generate(), Identity.generate()
+    penny = replace(POLICY, unit_cost_minor=0, minimum_margin_minor=1, tiers=((12, 1),))
+    legacy, action = _trade(seller, "penny", coordinator=coordinator, policy=penny)
+    malformed = coordinator.sign(
+        "reservation",
+        "penny",
+        {**action["reservation"]["payload"], "unit_minor": True},
+        seller.public_key,
+    )
+    with pytest.raises(ValueError):
+        _reserve(legacy, {**action, "reservation": malformed})
+    _stock(100, 0)
+    receipt = _reserve(legacy, action)["receipt"]
+    _stock(100, 72)
+    legacy.finish(confirm=message_id(receipt), collected=0, now=NOW)
+    _stock(100, 0)
+
+    agent, action = _trade(
+        seller, "certified", coordinator=coordinator, certified=True, previous="original"
+    )
+    substituted = (*agent.round.approval_keys[1:], Identity.generate().public_key)
+    for keys in ((), substituted):
+        changed = replace(agent.round, round_id="changed", approval_keys=keys)
+        downgrade = OscarSupplier(changed, seller, POLICY, 1)
+        with pytest.raises(ValueError, match="previous pickup"):
+            downgrade.respond(changed.coordinator, {"close": changed.round_id}, now=NOW)
+
+    order = action["reservation"]
+    stripped = dict(order["payload"])
+    del stripped["consent"]
+    invalid = coordinator.sign("reservation", agent.round.round_id, stripped, seller.public_key)
+    with pytest.raises(ValueError):
+        _reserve(agent, {**action, "reservation": invalid})
+    _stock(100, 0)
+    receipt = _reserve(agent, action)["receipt"]
+    assert "consent" not in receipt["payload"]
+    assert receipt["payload"]["roster_id"] == agent.round.terms["roster_id"]
+    assert _reserve(agent, action, now=PICKUP) == {"receipt": receipt}
+    _stock(100, 72)
+
+    # Re-sign both documents without the owners' evidence and simulate a stored replacement.
+    reissued = seller.sign(
+        "receipt",
+        agent.round.round_id,
+        {**stripped, "reservation_id": message_id(invalid)},
+        agent.round.coordinator,
+    )
+    rows = GroupPickup.objects.filter(round_id=agent.round.round_id)
+    rows.update(reservation=invalid, receipt=reissued)
+    with pytest.raises(ValueError):
+        agent.report(now=PICKUP)
+    with pytest.raises(ValueError):
+        agent.finish(confirm=message_id(reissued), collected=72, now=PICKUP)
+    _stock(100, 72)
+    rows.update(reservation=order, receipt=receipt)
+    agent.finish(confirm=message_id(receipt), collected=66, now=PICKUP)
+    _stock(34, 0)
 
 
 def _rollback():
@@ -452,6 +521,10 @@ if __name__ == "__main__":
     elif scenario in ("consume", "replay"):
         _recover(path, scenario == "replay")
     else:
-        {"rollback": _rollback, "competition": _competition, "drift": _drift, "remap": _remap}[
-            scenario
-        ]()
+        {
+            "rollback": _rollback,
+            "competition": _competition,
+            "drift": _drift,
+            "remap": _remap,
+            "approval": _approval,
+        }[scenario]()

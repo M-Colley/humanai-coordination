@@ -111,6 +111,7 @@ class Round:
     suppliers: tuple[str, ...]
     pickup: Pickup | None = None
     pool: CostPool | None = None
+    approval_keys: tuple[str, ...] = ()
 
     def __post_init__(self):
         for label in ("round_id", "sku", "region"):
@@ -125,6 +126,11 @@ class Round:
         peers = (_key(self.coordinator), *map(_key, self.buyers), *map(_key, self.suppliers))
         if len(set(peers)) != len(peers):
             raise ValueError("Each participant and role needs a distinct key.")
+        if self.approval_keys != ():
+            from . import consent
+
+            consent.validate_roster(self)
+            object.__setattr__(self, "approval_keys", tuple(sorted(self.approval_keys)))
         if self.pickup is not None:
             if not isinstance(self.pickup, Pickup):
                 raise ValueError("Use validated pickup terms for this round.")
@@ -141,7 +147,7 @@ class Round:
     def from_dict(cls, data):
         if not isinstance(data, dict):
             raise ValueError("Expected a round configuration object.")
-        config = {"pickup": None, "pool": None, **data}
+        config = {"pickup": None, "pool": None, "approval_keys": [], **data}
         _shape(
             config,
             "round_id",
@@ -154,9 +160,13 @@ class Round:
             "suppliers",
             "pickup",
             "pool",
+            "approval_keys",
         )
-        if not all(isinstance(config[k], list) for k in ("buyers", "suppliers")):
+        if not all(isinstance(config[k], list) for k in ("buyers", "suppliers", "approval_keys")):
             raise ValueError("Supply lists of buyer and supplier public keys.")
+        if "approval_keys" in data and not config["approval_keys"]:
+            raise ValueError("Pin two to 100 household keys or omit approval_keys.")
+        config["approval_keys"] = tuple(config["approval_keys"])
         config["buyers"] = tuple(config["buyers"])
         config["suppliers"] = tuple(config["suppliers"])
         if config["pickup"] is not None:
@@ -168,6 +178,10 @@ class Round:
     def to_dict(self):
         """Return JSON-ready round configuration, including pickup terms when present."""
         config = asdict(self)
+        if self.approval_keys:
+            config["approval_keys"] = list(self.approval_keys)
+        else:
+            config.pop("approval_keys")
         config["buyers"] = list(self.buyers)
         config["suppliers"] = list(self.suppliers)
         if self.pickup is None:
@@ -186,6 +200,10 @@ class Round:
         }
         if self.pickup is not None:
             terms["pickup"] = asdict(self.pickup)
+        if self.approval_keys:
+            from . import consent
+
+            terms["roster_id"] = consent.roster_id(self.approval_keys)
         return terms
 
     def require_open(self, now=None):
@@ -314,7 +332,7 @@ def _read(round_, message, kind, senders, recipient):
         raise ValueError(f"Expected an authorized {kind} for this round and recipient.")
     payload = envelope["payload"]
     if kind == "need":
-        if round_.pickup is None:
+        if round_.pickup is None and not round_.approval_keys:
             if "agreement" in payload:
                 raise ValueError("This need belongs to a pickup agreement.")
         elif payload.pop("agreement", None) != _agreement(round_):
@@ -336,7 +354,7 @@ def _read(round_, message, kind, senders, recipient):
 def _sign(round_, owner: Identity, peers, kind, payload, recipient=None):
     if owner.public_key not in peers:
         raise ValueError(f"This identity cannot sign a {kind} for this round.")
-    if kind == "need" and round_.pickup is not None:
+    if kind == "need" and (round_.pickup is not None or round_.approval_keys):
         payload = {**payload, "agreement": _agreement(round_)}
     return owner.sign(kind, round_.round_id, payload, recipient=recipient)
 
@@ -369,6 +387,8 @@ def _needs(round_, messages):
         if sender in result:
             raise ValueError("Supply exactly one need per buyer.")
         result[sender] = payload
+    if round_.approval_keys and set(result) != set(round_.approval_keys):
+        raise ValueError("Every household in the pinned roster must contribute one need.")
     if len(result) < 2:
         raise ValueError("At least two buyers must opt into an aggregate request.")
     _integer(sum(need["quantity"] for need in result.values()), 2, _MAX_UNITS, "group quantity")
@@ -461,12 +481,21 @@ def _check_distribution(round_, cohort, proposals):
     quote = next(iter(proposals.values()))["payload"]["quote"]
     expected = _distribution(round_, cohort, quote)
     for owner, record in expected.items():
+        if round_.approval_keys:
+            record["allocation_id"] = proposals[owner]["payload"]["plan"]["plan_id"]
         if proposals[owner]["payload"].get("pool") != record:
             raise ValueError("All households must approve the same computed expense split.")
 
 
 def _review_payload(
-    need_message_id, buyer_need, request_message, quote_message, quote_payload, *, pool=None
+    need_message_id,
+    buyer_need,
+    request_message,
+    quote_message,
+    quote_payload,
+    *,
+    pool=None,
+    plan=None,
 ):
     unit = quote_payload["unit_minor"]
     if unit > buyer_need["max_unit_minor"]:
@@ -481,6 +510,7 @@ def _review_payload(
         "request": request_message,
         "quote": quote_message,
         **({"pool": pool} if pool is not None else {}),
+        **({"plan": plan} if plan is not None else {}),
     }
 
 
@@ -509,6 +539,13 @@ def propose(round_, coordinator, needs, request_message, quotes, *, now=None):
     _, _, winner, terms = min(feasible, key=lambda offer: offer[:2])
     # A higher price cannot increase any household's remaining budget.
     split = _distribution(round_, cohort, winner)
+    plans = {}
+    if round_.approval_keys:
+        from . import consent
+
+        plans = consent.plans(round_, cohort, split, winner)
+        for key, share in split.items():
+            share["allocation_id"] = plans[key]["plan_id"]
     return [
         _sign(
             round_,
@@ -522,6 +559,7 @@ def propose(round_, coordinator, needs, request_message, quotes, *, now=None):
                 winner,
                 terms,
                 pool=split.get(message["sender"]),
+                plan=plans.get(message["sender"]),
             ),
             message["sender"],
         )
@@ -544,6 +582,7 @@ def review(round_, own_need, proposal):
         "request",
         "quote",
         *(("pool",) if round_.pool else ()),
+        *(("plan",) if round_.approval_keys else ()),
     )
     signed_request, signed_quote = payload["request"], payload["quote"]
     quote_payload = _quote(round_, signed_request, signed_quote)
@@ -567,8 +606,18 @@ def review(round_, own_need, proposal):
             local["share_minor"],
             local["allocation_id"],
         )
+    if round_.approval_keys:
+        from . import consent
+
+        consent.review(round_, buyer, terms, split, signed_quote, payload["plan"])
     expected = _review_payload(
-        message_id(own_need), terms, signed_request, signed_quote, quote_payload, pool=split
+        message_id(own_need),
+        terms,
+        signed_request,
+        signed_quote,
+        quote_payload,
+        pool=split,
+        plan=payload.get("plan"),
     )
     if _canonical(payload) != _canonical(expected):
         raise ValueError("The proposal does not reflect this buyer's need and supplier quote.")
@@ -580,8 +629,18 @@ def review(round_, own_need, proposal):
         "total_minor": payload["total_minor"],
         "savings_minor": payload["savings_minor"],
         **({"pool": split} if split else {}),
+        **({"plan_id": payload["plan"]["plan_id"]} if round_.approval_keys else {}),
         **round_.terms,
     }
+
+
+def _approval(round_, proposal):
+    payload = {"proposal_id": message_id(proposal)}
+    if round_.approval_keys:
+        from . import consent
+
+        payload.update(consent.approval_fields(proposal))
+    return payload
 
 
 def approve(
@@ -610,7 +669,7 @@ def approve(
             "The proposed saving after private expenses is below your minimum."
         )
     return _sign(
-        round_, owner, round_.buyers, "approval", {"proposal_id": confirm}, round_.coordinator
+        round_, owner, round_.buyers, "approval", _approval(round_, proposal), round_.coordinator
     )
 
 
@@ -660,17 +719,17 @@ def _accepted(round_, needs, proposals, decisions):
                 raise ValueError("A buyer withdrew. Request a new quote for the remaining group.")
             raise ValueError("The withdrawal does not identify a participating need.")
         payload = _read(round_, decision, "approval", tuple(buyers), round_.coordinator)
-        _shape(payload, "proposal_id")
+        _shape(payload, "proposal_id", *(("plan_id", "offer_id") if round_.approval_keys else ()))
         if decision["sender"] in approvals:
             raise ValueError("Supply one approval per participating buyer.")
-        approvals[decision["sender"]] = payload["proposal_id"]
+        approvals[decision["sender"]] = decision
     if set(by_sender) != set(buyers) or set(approvals) != set(buyers):
         raise ValueError("Every participating buyer must approve before a reservation request.")
     agreements = set()
     for message in messages:
         buyer = message["sender"]
-        reviewed = review(round_, message, by_sender[buyer])
-        if reviewed["proposal_id"] != approvals[buyer]:
+        review(round_, message, by_sender[buyer])
+        if _approval(round_, by_sender[buyer]) != approvals[buyer]["payload"]:
             raise ValueError("A buyer approved a different proposal.")
         content = by_sender[buyer]["payload"]
         agreements.add((message_id(content["request"]), message_id(content["quote"])))
@@ -687,4 +746,8 @@ def _accepted(round_, needs, proposals, decisions):
         "quote_id": quote_id,
         "unit_minor": content["unit_minor"],
     }
+    if round_.approval_keys:
+        from . import consent
+
+        payload["consent"] = consent.certificate(round_, approvals)
     return supplier, payload

@@ -92,6 +92,18 @@ def _write_proposals(destination, proposals):
 
 def _round_action(args):
     round_ = market.Round.from_dict(_configuration(args.round))
+    if args.command == "check-roster":
+        if not round_.approval_keys:
+            raise ValueError("Supply independently verified approval_keys in the round file.")
+        result = {
+            "round_id": round_.round_id,
+            "households": len(round_.approval_keys),
+            "roster_id": round_.terms["roster_id"],
+            "public_agreement": market._agreement(round_, supplier=True),
+        }
+        if round_.buyers:
+            result["household_agreement"] = market._agreement(round_)
+        return result
     if args.command == "review":
         return market.review(round_, _message(args.need), _message(args.proposal))
     if args.command == "verify-receipt":
@@ -201,6 +213,8 @@ def _parser():
             command.add_argument("--key", type=Path, required=True, help="local private key file")
             command.add_argument("--output", type=Path, required=True, help="new output path")
         return command
+
+    round_command("check-roster", "print fingerprints for comparison before joining", sign=False)
 
     def input_files(command, *names, many=False):
         for name in names:

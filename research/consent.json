@@ -1,0 +1,32 @@
+{
+  "protocol": "unanimous-consent-v1",
+  "synthetic": true,
+  "transport_limit_bytes": 65536,
+  "ordinary": {
+    "households": 100,
+    "booked_units": 10000,
+    "sum_of_expense_shares_minor": 0,
+    "buyers_verifying_every_approval": 100,
+    "largest_signed_update_bytes": 32082,
+    "no_hold_before_unanimity": true,
+    "recovered_same_receipt_after_restart": true,
+    "journal_and_supplier_rejected_substituted_approval": true
+  },
+  "pooled_pickup": {
+    "households": 100,
+    "booked_units": 10000,
+    "sum_of_expense_shares_minor": 10000,
+    "buyers_verifying_every_approval": 100,
+    "largest_signed_update_bytes": 33197,
+    "no_hold_before_unanimity": true,
+    "recovered_same_receipt_after_restart": true,
+    "journal_and_supplier_rejected_substituted_approval": true
+  },
+  "withdrawal": {
+    "households": 3,
+    "prior_approvals": 2,
+    "phase_after_restart": "no_deal",
+    "stale_approval_rejected": true,
+    "booked_units": 0
+  }
+}

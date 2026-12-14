@@ -55,6 +55,7 @@ def test_round_configuration_and_legacy_agreement_remain_compatible(agreement, t
     old_config = asdict(legacy)
     del old_config["pickup"]
     del old_config["pool"]
+    del old_config["approval_keys"]
     old_json = json.dumps(old_config, sort_keys=True)
     assert market.Round.from_dict(json.loads(old_json)) == legacy
     assert market.Round.from_dict({**legacy.to_dict(), "pickup": None}) == legacy

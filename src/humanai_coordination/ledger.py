@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from re import fullmatch
 
-from . import market
+from . import consent, market
 from .market import _MAX_UNIT_MINOR, _MAX_UNITS, _integer, _quote, _read, _shape, _sign
-from .messages import decode_message, message_id, verify_message
+from .messages import _canonical, decode_message, message_id, verify_message
 
 _TABLE = """
 CREATE TABLE IF NOT EXISTS reservations (
@@ -113,7 +113,7 @@ def _booking(supplier_id, row):
     ):
         raise ValueError("A stored receipt does not match its booking.")
     payload = receipt["payload"]
-    pickup_fields = ("pickup",) if "pickup" in payload else ()
+    optional = {"pickup", "roster_id"}.intersection(payload)
     _shape(
         payload,
         "reservation_id",
@@ -125,8 +125,10 @@ def _booking(supplier_id, row):
         "quantity",
         "unit_minor",
         "expires_at",
-        *pickup_fields,
+        *optional,
     )
+    if "roster_id" in payload:
+        market._key(payload["roster_id"])
     expected = reservation_id, sku, region, currency, quantity
     actual = tuple(
         payload[key] for key in ("reservation_id", "sku", "region", "currency", "quantity")
@@ -143,7 +145,7 @@ def _booking(supplier_id, row):
     _integer(payload["unit_minor"], 1, _MAX_UNIT_MINOR, "booked unit price")
     pickup = (
         market._signed_pickup(payload["pickup"], round_id, payload["expires_at"])
-        if pickup_fields
+        if "pickup" in payload
         else None
     )
     return _Booking(
@@ -213,9 +215,12 @@ def _validated_reservation(round_, supplier, request_message, quote_message, res
     if supplier_id not in round_.suppliers or quote_message.get("sender") != supplier_id:
         raise ValueError("Use the supplier identity that signed this quote.")
     terms = _quote(round_, request_message, quote_message)
-    claims = _read(round_, reservation, "reservation", (round_.coordinator,), supplier_id)
+    claims = consent.checked_claims(round_, reservation)
+    if reservation["recipient"] != supplier_id:
+        raise ValueError("The reservation names a different supplier.")
     _shape(claims, *terms, "quote_id")
-    if claims != {**terms, "quote_id": message_id(quote_message)}:
+    # Python treats True as equal to a one-penny price. Compare the signed JSON types.
+    if _canonical(claims) != _canonical({**terms, "quote_id": message_id(quote_message)}):
         raise ValueError("The reservation request changes the signed supplier terms.")
     return claims
 
@@ -276,8 +281,8 @@ def reserve(
 
 def verify_receipt(round_, reservation, receipt):
     """Return authenticated reservation terms from the selected supplier's receipt."""
-    supplier = reservation.get("recipient")
-    claims = _read(round_, reservation, "reservation", (round_.coordinator,), supplier)
+    claims = consent.checked_claims(round_, reservation)
+    supplier = reservation["recipient"]
     if supplier not in round_.suppliers:
         raise ValueError("The reservation names an unknown supplier.")
     _shape(claims, *round_.terms, "quantity", "unit_minor", "request_id", "quote_id")
@@ -288,6 +293,6 @@ def verify_receipt(round_, reservation, receipt):
     market._key(claims["request_id"])
     market._key(claims["quote_id"])
     result = _read(round_, receipt, "receipt", (supplier,), round_.coordinator)
-    if result != {"reservation_id": message_id(reservation), **claims}:
+    if _canonical(result) != _canonical({"reservation_id": message_id(reservation), **claims}):
         raise ValueError("The receipt differs from the reservation request.")
     return result

@@ -60,7 +60,7 @@ uv run --project "$COORD" --locked --all-groups python "$COORD/scripts/oscar_lab
 Test in a staging copy first. Install the [optional Oscar dependencies](https://pypi.org/project/django-oscar/) in the shop's Python environment. Add `"humanai_coordination.oscar_store"` to `INSTALLED_APPS` after the Oscar partner app. Check your migration plan before applying it.
 
 ```sh
-pip install 'humanai-coordination[oscar] @ https://github.com/M-Colley/humanai-coordination/releases/download/v0.8.0/humanai_coordination-0.8.0-py3-none-any.whl'
+pip install 'humanai-coordination[oscar] @ https://github.com/M-Colley/humanai-coordination/releases/download/v0.9.0/humanai_coordination-0.9.0-py3-none-any.whl'
 python manage.py migrate oscar_store --plan
 python manage.py migrate oscar_store
 ```
@@ -117,4 +117,4 @@ uv run --project "$COORD" --locked --all-groups python -m humanai_coordination.o
 
 The household count must follow both the pickup start and the signed timestamp. The quantity received cannot exceed the household reservation or the signed group count. The owner reports actual payment, travel and remaining stock. Owners can [select this outcome](outcomes.md) when reviewing another purchase. A household can save its own account without attaching a supplier statement. The signed statement remains optional.
 
-Keep the keys, proof files, journals and shop data private. Files outside the encrypted Twin can reveal transaction details. The coordinator sees household limits and quantities. The supplier trusts the coordinator's attestation of approvals. Separate household reports can sum to more than the signed group total because each vault stays private. Owners can [check whether their reports agree with the supplier's count](counts.md). Enrollment and masked submission are separate choices. A small group or a known delivery can reveal an individual's count.
+Keep the keys, proof files, journals and shop data private. Files outside the encrypted Twin can reveal transaction details. The coordinator sees household limits and quantities. By default the supplier trusts the coordinator's attestation of approvals. With [independently verified household keys](consent.md) the shop retains the keys and signed reservation. It checks every approval before holding stock and again when validating that booking. Separate household reports can sum to more than the signed group total because each vault stays private. Owners can [check whether their reports agree with the supplier's count](counts.md). Enrollment and masked submission are separate choices. A small group or a known delivery can reveal an individual's count.
