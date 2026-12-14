@@ -130,7 +130,13 @@ def _round_action(args):
         return None
     elif command == "approve":
         envelope = market.approve(
-            round_, key, _message(args.need), _message(args.proposal), confirm=args.confirm
+            round_,
+            key,
+            _message(args.need),
+            _message(args.proposal),
+            confirm=args.confirm,
+            extra_pickup_minor=args.extra_pickup_minor,
+            minimum_gain_minor=args.minimum_gain_minor,
         )
     elif command == "withdraw":
         envelope = market.withdraw(round_, key, _message(args.need))
@@ -159,6 +165,21 @@ def _round_action(args):
         )
     _write_message(args.output, envelope)
     return None
+
+
+def _approval_options(command):
+    command.add_argument(
+        "--extra-pickup-minor",
+        type=int,
+        default=0,
+        help="private pickup expense beyond the stated share, in minor units (default 0)",
+    )
+    command.add_argument(
+        "--minimum-gain-minor",
+        type=int,
+        default=1,
+        help="minimum remaining saving after expenses (default 1)",
+    )
 
 
 def _parser():
@@ -201,6 +222,7 @@ def _parser():
     input_files(review, "need", "proposal")
     approve = round_command("approve", "buyer approves the exact reviewed proposal")
     input_files(approve, "need", "proposal")
+    _approval_options(approve)
     approve.add_argument("--confirm", required=True, help="proposal ID printed by review")
     withdraw = round_command("withdraw", "buyer signs a withdrawal for the coordinator")
     input_files(withdraw, "need")

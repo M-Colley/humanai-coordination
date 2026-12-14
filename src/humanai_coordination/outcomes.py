@@ -85,6 +85,8 @@ def preview(
         "other_restocked": other_restocked,
         "restocked": count.restocked,
     }
+    if round_.pool:
+        report["pool"] = terms["pool"]
     if handoff is not None:
         result = proof["payload"]["result"]
         group = verify_handoff(

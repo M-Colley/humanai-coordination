@@ -1,0 +1,194 @@
+{
+  "protocol": "twin-need-disclosure-v2",
+  "synthetic": true,
+  "separate": {
+    "synthetic": true,
+    "shortfall_units": 0,
+    "direct_unit_pence": 29,
+    "actual_travel_pence": 30,
+    "minimum_gain_pence": 1,
+    "memory_change": "birch to pine",
+    "paired_requests_compared": 6,
+    "identical_signed_bytes_after_fresh_approval": true,
+    "identical_signed_bytes_across_ceilings_at_30p": true,
+    "stale_preview_blocked": true,
+    "forgotten_tally_blocked": true,
+    "scenarios": [
+      {
+        "owner_ceiling_pence": 28,
+        "requests": [
+          {
+            "units": 24,
+            "forecast_units_before_share": 24,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              24,
+              47
+            ],
+            "signed_limit_with_60p_travel": 26
+          },
+          {
+            "units": 18,
+            "forecast_units_before_share": 18,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              18,
+              35
+            ],
+            "signed_limit_with_60p_travel": 25
+          },
+          {
+            "units": 30,
+            "forecast_units_before_share": 30,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              30,
+              59
+            ],
+            "signed_limit_with_60p_travel": 26
+          }
+        ],
+        "constant_cost_intersection_pence": [
+          30,
+          35
+        ],
+        "compatible_constant_costs": 6
+      },
+      {
+        "owner_ceiling_pence": 27,
+        "requests": [
+          {
+            "units": 24,
+            "forecast_units_before_share": 24,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              0,
+              47
+            ],
+            "signed_limit_with_60p_travel": 26
+          },
+          {
+            "units": 18,
+            "forecast_units_before_share": 18,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              0,
+              35
+            ],
+            "signed_limit_with_60p_travel": 25
+          },
+          {
+            "units": 30,
+            "forecast_units_before_share": 30,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              0,
+              59
+            ],
+            "signed_limit_with_60p_travel": 26
+          }
+        ],
+        "constant_cost_intersection_pence": [
+          0,
+          35
+        ],
+        "compatible_constant_costs": 36
+      }
+    ]
+  },
+  "pooled": {
+    "synthetic": true,
+    "shortfall_units": 6,
+    "direct_unit_pence": 29,
+    "actual_travel_pence": 30,
+    "minimum_gain_pence": 1,
+    "memory_change": "birch to pine",
+    "paired_requests_compared": 6,
+    "identical_signed_bytes_after_fresh_approval": true,
+    "identical_signed_bytes_across_ceilings_at_30p": true,
+    "stale_preview_blocked": true,
+    "forgotten_tally_blocked": true,
+    "scenarios": [
+      {
+        "owner_ceiling_pence": 28,
+        "requests": [
+          {
+            "units": 24,
+            "forecast_units_before_share": 18,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              18,
+              35
+            ],
+            "signed_limit_with_60p_travel": 25
+          },
+          {
+            "units": 18,
+            "forecast_units_before_share": 12,
+            "signed_limit_pence": 26,
+            "compatible_costs_pence": [
+              24,
+              35
+            ],
+            "signed_limit_with_60p_travel": 23
+          },
+          {
+            "units": 30,
+            "forecast_units_before_share": 24,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              24,
+              47
+            ],
+            "signed_limit_with_60p_travel": 26
+          }
+        ],
+        "constant_cost_intersection_pence": [
+          24,
+          35
+        ],
+        "compatible_constant_costs": 12
+      },
+      {
+        "owner_ceiling_pence": 27,
+        "requests": [
+          {
+            "units": 24,
+            "forecast_units_before_share": 18,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              0,
+              35
+            ],
+            "signed_limit_with_60p_travel": 25
+          },
+          {
+            "units": 18,
+            "forecast_units_before_share": 12,
+            "signed_limit_pence": 26,
+            "compatible_costs_pence": [
+              24,
+              35
+            ],
+            "signed_limit_with_60p_travel": 23
+          },
+          {
+            "units": 30,
+            "forecast_units_before_share": 24,
+            "signed_limit_pence": 27,
+            "compatible_costs_pence": [
+              0,
+              47
+            ],
+            "signed_limit_with_60p_travel": 26
+          }
+        ],
+        "constant_cost_intersection_pence": [
+          24,
+          35
+        ],
+        "compatible_constant_costs": 12
+      }
+    ]
+  }
+}

@@ -136,6 +136,7 @@ def _pickup_policy(round_, owner_limit, extra_pickup_minor, minimum_gain_minor):
         )
     return {
         "pickup": round_.terms["pickup"],
+        **({"pool": round_.to_dict()["pool"]} if round_.pool else {}),
         "owner_limit_minor": owner_limit,
         "max_unit_minor": None,
         "extra_pickup_minor": extra_pickup_minor,
@@ -145,19 +146,28 @@ def _pickup_policy(round_, owner_limit, extra_pickup_minor, minimum_gain_minor):
 
 
 def _pickup_limit(round_, report, latest, high_rate):
-    adjusted = buyer_limit(
-        report["quantity"],
-        report["reference_unit_minor"],
-        report["owner_limit_minor"],
-        report["extra_pickup_minor"],
-        report["minimum_gain_minor"],
+    # The share is determined after the quote. Screen the owner's private
+    # expenses against the smallest delivery within the planning assumption.
+    units = report["quantity"]
+    if round_.pool:
+        units = max(0, units - round_.pool.shortfall_units)
+        report["minimum_units"] = units
+    adjusted = (
+        buyer_limit(
+            units,
+            report["reference_unit_minor"],
+            report["owner_limit_minor"],
+            report["extra_pickup_minor"],
+            report["minimum_gain_minor"],
+        )
+        if units
+        else None
     )
     if adjusted is not None:
         report.update(
             max_unit_minor=adjusted,
             minimum_net_saving_minor=(
-                report["quantity"] * (report["reference_unit_minor"] - adjusted)
-                - report["extra_pickup_minor"]
+                units * (report["reference_unit_minor"] - adjusted) - report["extra_pickup_minor"]
             ),
         )
     # The dated tally may have been taken at any time that day. Use the
@@ -285,6 +295,11 @@ def preview_need(
     if pickup:
         _pickup_limit(round_, report, latest, high_rate)
     if report["status"] == "ready":
+        if round_.pool:
+            report["reason"] = (
+                "This estimate excludes your share of the common expense. Review your "
+                "share and remaining savings before approving the supplier's offer."
+            )
         report["preview_id"] = _preview_digest(round_, inventory, report)
     return report
 

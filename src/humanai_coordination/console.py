@@ -11,9 +11,10 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
 
-from . import buyer, experience, handoff, household, market
+from . import buyer, experience, handoff, household, market, sharing
 from .cli import _configuration, _message, _write_message
 from .messages import Identity, message_id
+from .owner_source import HistoryChanged
 from .transport import Endpoint
 
 _PHASES = {
@@ -51,6 +52,7 @@ class _Owner:
     inventory_path: Path | None
     forecast_options: dict
     source: object | None = None
+    history_revision: str | None = None
 
     def with_costs(self, extra, minimum):
         return replace(
@@ -131,8 +133,19 @@ class _Owner:
         return self.contact_with_proof(need, action, confirm)[0]
 
     def contact_with_proof(self, need, action, confirm):
-        return asyncio.run(
-            buyer.contact(self.round, self.identity, self.route, need, action, confirm=confirm)
+        return asyncio.run(self.exchange(self.route, need, action, confirm))
+
+    async def exchange(self, route, need, action, confirm):
+        safeguards = {}
+        if action == "approve" and self.round.pickup:
+            safeguards = {
+                "extra_pickup_minor": self.forecast_options["extra_pickup_minor"],
+                "minimum_gain_minor": self.forecast_options["minimum_gain_minor"],
+            }
+        if self.history_revision is not None and action in {"join", "approve"}:
+            safeguards["send_guard"] = lambda: self.source.guard_history(self.history_revision)
+        return await buyer.contact(
+            self.round, self.identity, route, need, action, confirm=confirm, **safeguards
         )
 
 
@@ -166,6 +179,16 @@ def _headline(summary, need, preview, currency, costs=None):
         heading = "Stock reserved" if summary["phase"] == "reserved" else "Verified offer"
         if costs is not None:
             extra, minimum = costs
+            if pool := terms.get("pool"):
+                floor = pool["minimum_saving_minor"] - extra
+                full = terms["savings_minor"] - pool["share_minor"] - extra
+                return (
+                    f"{heading}  |  {terms['quantity']} units at {price}  |  Items {total}\n"
+                    f"Your share {_price(pool['share_minor'], currency)}  |  Personal cost {_price(extra, currency)}\n"
+                    f"Net saving at {terms['quantity']} units {_price(full, currency)}  |  "
+                    f"At {pool['minimum_units']} units {_price(floor, currency)}"
+                    + ("\nBelow your minimum gain" if floor < minimum else "")
+                )
             net = terms["savings_minor"] - extra
             benefit = _price(net, currency)
             return (
@@ -183,6 +206,17 @@ def _headline(summary, need, preview, currency, costs=None):
     if preview is not None and preview["quantity"] is not None:
         if preview.get("status") == "history_conflict":
             return "A previous pickup would miss your target. No request will be signed."
+        if preview.get("pool") and preview.get("status") == "ready":
+            units = preview["minimum_units"]
+            before_share = (
+                units * (preview["reference_unit_minor"] - preview["max_unit_minor"])
+                - preview["extra_pickup_minor"]
+            )
+            return (
+                f"Proposed quantity  |  {preview['quantity']} units  |  "
+                f"Price limit {_price(preview['max_unit_minor'], currency)} each\n"
+                f"At that price for {units} units, {_price(before_share, currency)} remains before your share."
+            )
         if history := preview.get("pickup_history"):
             return (
                 f"Proposed quantity  |  {preview['quantity']} units  |  Price limit {_price(preview['max_unit_minor'], currency)} each\n"
@@ -252,10 +286,16 @@ def _pickup_text(round_):
     if pickup is None:
         return ""
     label = "handoff" if pickup.handoffs == 1 else "handoffs"
-    return (
+    text = (
         f"{pickup.site}  |  {pickup.handoffs} supplier {label}\n"
         f"{_deadline(pickup.starts_at)} to {_deadline(pickup.ends_at)}"
     )
+    if pool := round_.pool:
+        text += (
+            f"\nShared cost {_price(pool.expense_minor, round_.currency)}  |  "
+            f"Allow for up to {pool.shortfall_units} units missing across the group"
+        )
+    return text
 
 
 def _outcome_lines(summary):
@@ -382,10 +422,6 @@ class OwnerConsole:
                 frame, textvariable=self.pickup_info, style="Owner.Section.TLabel", wraplength=475
             ).grid(column=0, row=4, sticky="w", pady=(0, 10))
         elif owner.round.pickup:
-            self.disclosure.configure(
-                text=_DISCLOSURE
-                + " All agents see the pickup site, time window and handoff count. Your additional cost stays local."
-            )
             options = owner.forecast_options
             extra = options.get("extra_pickup_minor")
             self.extra.set("" if extra is None else str(extra))
@@ -404,9 +440,10 @@ class OwnerConsole:
             for index, (label, variable) in enumerate(
                 (("Extra pickup cost", self.extra), ("Minimum net gain", self.minimum)), 1
             ):
-                ttk.Label(panel, text=f"{label} for this order ({units})").grid(
-                    column=0, row=index, sticky="w"
-                )
+                field = ttk.Label(panel, text=f"{label} for this order ({units})")
+                field.grid(column=0, row=index, sticky="w")
+                if variable is self.extra:
+                    self.extra_label = field
                 entry = ttk.Entry(panel, textvariable=variable, width=12)
                 entry.grid(column=1, row=index, sticky="e", pady=2)
                 self.cost_inputs.append(entry)
@@ -597,23 +634,43 @@ class OwnerConsole:
         pickup = round_.pickup is not None
         if pickup:
             self.pickup_info.set(_pickup_text(round_))
+            if not self.handoff_path:
+                units = "pence" if round_.currency == "GBP" else f"{round_.currency} minor units"
+                label = (
+                    "Personal cost beyond your share"
+                    if round_.pool
+                    else "Extra pickup cost for this order"
+                )
+                self.extra_label.configure(text=f"{label} ({units})")
+                self.disclosure.configure(
+                    text=(
+                        "The coordinator sees your public key, quantity, price bounds, share "
+                        "and signed decisions. Price limits can reveal personal costs. The shop "
+                        "receives the group request and pickup terms. Your stock notes stay local."
+                        if round_.pool
+                        else _DISCLOSURE
+                        + " All agents see the pickup site, time window and handoff count. "
+                        "Price limits can reveal personal costs."
+                    )
+                )
         acceptable = not pickup or costs is not None
-        if pickup and costs is not None and self.summary and self.summary.get("terms"):
-            acceptable = self.summary["terms"]["savings_minor"] - costs[0] >= costs[1]
+        terms = self.summary.get("terms") if self.summary else None
+        pool = terms.get("pool") if terms else None
+        if pickup and costs is not None and terms:
+            saving = pool["minimum_saving_minor"] if pool else terms["savings_minor"]
+            acceptable = saving - costs[0] >= costs[1]
         if pickup and saved and phase is None and costs is not None:
             signed = self.need["payload"]
-            acceptable = (
-                signed["quantity"] * (signed["reference_unit_minor"] - signed["max_unit_minor"])
-                - costs[0]
-                >= costs[1]
-            )
+            shortfall = round_.pool.shortfall_units if round_.pool else 0
+            saving = sharing.floor_gain(signed, signed["max_unit_minor"], shortfall)
+            acceptable = saving - costs[0] >= costs[1]
         lowest = None
         if saved and costs is not None and self.history and phase not in _CLOSED_HEADINGS:
             signed = self.need["payload"]
-            terms = self.summary.get("terms") if self.summary else None
             price = terms["unit_minor"] if terms else signed["max_unit_minor"]
+            expense = costs[0] + (pool["share_minor"] if pool else 0)
             lowest = experience.lowest_gain(
-                self.history, signed["reference_unit_minor"], price, costs[0]
+                self.history, signed["reference_unit_minor"], price, expense
             )
             acceptable = acceptable and lowest >= costs[1]
         if self.history_error:
@@ -675,6 +732,8 @@ class OwnerConsole:
             self.headline.set(self.history_error)
         elif lowest is not None:
             note = " (below target)" if lowest < costs[1] else ""
+            if round_.pool and not pool:
+                note += " before your share"
             self.headline.set(
                 self.headline.get()
                 + f"\nLowest net saving across selected pickups {_price(lowest, round_.currency)}{note}"
@@ -698,8 +757,9 @@ class OwnerConsole:
         verification = []
         if saved:
             verification.append(f"Need ID {message_id(self.need)}")
-        if self.summary and self.summary.get("terms") is not None:
-            terms = self.summary["terms"]
+        if terms is not None:
+            if pool:
+                verification.append(f"Allocation ID {pool['allocation_id']}")
             verification.extend(
                 [
                     f"Supplier public key {terms['supplier']}",
@@ -717,6 +777,19 @@ class OwnerConsole:
             f"Round {round_.round_id}  |  Deadline {_deadline(round_.expires_at)}",
             *details,
         ]
+        if round_.pool and phase not in _CLOSED_HEADINGS:
+            text = [
+                "Shared expense",
+                (
+                    f"You agreed to a share of {_price(pool['share_minor'], round_.currency)}."
+                    if pool and self.summary.get("approved")
+                    else "Each household reviews its share before approving the offer."
+                ),
+                "Savings assume payment only for units received and a fixed share of the "
+                "group cost. The estimate excludes the cost of replacing missing units.",
+                "",
+                *text,
+            ]
         if can_decline:
             text = [
                 "Declining ends this revised round for the group. Only your refusal is sent.",
@@ -740,11 +813,14 @@ class OwnerConsole:
         if enabled.get("outcome"):
             text.insert(0, "After pickup, record actual counts and costs privately in your Twin.")
         if pickup and not self.handoff_path:
-            text.append("Your expenses stay local. The derived limit goes to the coordinator.")
+            text.append(
+                "Your personal expense stays local. The derived limit goes to the coordinator."
+            )
         if verification:
             text.extend(["", "Verification details", *verification])
         headings = {
             "Available alternative",
+            "Shared expense",
             "Saved signed need",
             "Round details",
             "Simulated supplier plan",
@@ -779,12 +855,14 @@ class OwnerConsole:
                 self._proof,
                 handoff=self.handoff,
                 handoff_path=self.handoff_path,
+                practice_extra=(self._costs() or (0, 0))[0],
             )
             return
         if action == "alternative":
             self._change_round()
             return
-        if action == "preview" and self.owner.round.pickup:
+        if action in {"preview", "approve"} and self.owner.round.pickup:
+            # Capture the current entries before handing control to the worker.
             self.owner = self.owner.with_costs(*self._costs())
         need = self.need
         confirm = None
@@ -815,18 +893,22 @@ class OwnerConsole:
                 else:
                     if action == "join" and saved_need is None:
                         saved_need = owner.sign_need(confirm)
+                    sender = owner
                     if action in {"join", "approve"} and history is not None:
                         try:
                             current = owner.pickup_history(saved_need)
                         except (ValueError, OSError):
                             current = None
                         if not _history_matches(current, history):
-                            results.put(("history_changed", saved_need, None, None, None))
-                            return
+                            raise HistoryChanged("The selected pickup history changed.")
+                        sender = replace(owner, history_revision=current["source_revision"])
                     if owner.round.pickup and owner.source is not None:
-                        result, proof = owner.contact_with_proof(saved_need, action, confirm)
+                        result, proof = sender.contact_with_proof(saved_need, action, confirm)
                     else:
-                        result = owner.contact(saved_need, action, confirm)
+                        result = sender.contact(saved_need, action, confirm)
+            except HistoryChanged:
+                results.put(("history_changed", saved_need, None, None, None))
+                return
             except Exception as exc:
                 error = exc.with_traceback(None)
             results.put((action, saved_need, result, error, proof))

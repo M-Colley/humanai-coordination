@@ -1,9 +1,14 @@
 """Keep the encrypted owner vault on one worker for the lifetime of the window."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
+from threading import Event
 
 from . import twin
+
+
+class HistoryChanged(ValueError):
+    """Selected history lost its publication guard before the decision was sent."""
 
 
 class StockNotes:
@@ -35,7 +40,7 @@ class StockNotes:
             )
             with self.vault.guard_revision(revision):
                 signed = need["payload"]
-                return experience.replay(
+                history = experience.replay(
                     {
                         **signed,
                         "owner_limit_minor": signed["max_unit_minor"],
@@ -45,7 +50,37 @@ class StockNotes:
                     observations,
                 )
 
+                history["source_revision"] = revision
+                return history
+
         return self.executor.submit(review).result()
+
+    @contextmanager
+    def guard_history(self, revision):
+        """Keep the vault on its worker while the network thread sends one decision."""
+        locked = Future()
+        finished = Event()
+
+        def protect():
+            try:
+                with self.vault.guard_revision(revision):
+                    locked.set_result(None)
+                    finished.wait()
+            except BaseException as exc:
+                if locked.done():
+                    raise
+                locked.set_exception(exc)
+
+        task = self.executor.submit(protect)
+        try:
+            try:
+                locked.result()
+            except ValueError as exc:
+                raise HistoryChanged("Review the current pickup history.") from exc
+            yield
+        finally:
+            finished.set()
+            task.result()
 
     def save_outcome(self, round_, need, proof, *, confirm, **fields):
         from .outcomes import save

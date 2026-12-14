@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import check_pickup_distribution as distribution
 import oscar_lab
 import verify_pickup as practice
 from verify_agent_exchange import _json, _require, _write
@@ -24,7 +25,7 @@ from humanai_coordination.messages import Identity, decode_message, message_id
 from humanai_coordination.transport import listen
 
 _SHOP = (str(Path(oscar_lab.__file__).resolve()), "shop", "--database", "store.db")
-_HANDOUT = (24, 18, 24)
+_POOL = {"expense_minor": 90, "shortfall_units": 6}
 
 
 def _plan(folder, pk):
@@ -51,7 +52,7 @@ def _plan(folder, pk):
     return json.loads(output.stdout)
 
 
-def _exchange(buyers, seller, key, pk, day, inventories):
+def _exchange(buyers, seller, key, pk, day, inventories, pool):
     for folder in buyers:
         _buyer(folder, "coordinator.json", "join")
     for folder in buyers:
@@ -61,6 +62,10 @@ def _exchange(buyers, seller, key, pk, day, inventories):
         _require(old["phase"] == "no_deal", "Separate handoffs should cost too much.")
     needs = []
     for folder, units, ids in zip(buyers, practice._UNITS, inventories, strict=True):
+        _require(
+            _json(folder / "buyer-alternative.json").get("pool") == pool,
+            "A revised household round changed the agreed expense policy.",
+        )
         needs.append(practice._sign(folder, units, day, ids, alternative=True))
         practice._alternative_buyer(folder, "join")
     plan = _plan(seller, pk)
@@ -70,6 +75,7 @@ def _exchange(buyers, seller, key, pk, day, inventories):
         and plan["available_for_groups"] == 90,
         "Unapproved interest changed real shop stock.",
     )
+    reviewed = []
     for index, folder in enumerate(buyers):
         status = practice._alternative_buyer(folder, "status")
         terms = status["terms"]
@@ -79,6 +85,16 @@ def _exchange(buyers, seller, key, pk, day, inventories):
             and terms["quantity"] == practice._UNITS[index],
             "Unexpected offer.",
         )
+        if pool:
+            charge = terms["pool"]
+            _require(
+                charge["expense_minor"] == pool["expense_minor"]
+                and charge["shortfall_units"] == pool["shortfall_units"]
+                and charge["minimum_units"] == terms["quantity"] - pool["shortfall_units"]
+                and charge["minimum_saving_minor"] >= 1,
+                "An offer failed the household's shared cost review.",
+            )
+        reviewed.append(terms)
         practice._alternative_buyer(folder, "approve", "--confirm", terms["proposal_id"])
         expected = 82 if index == len(buyers) - 1 else 10
         _require(
@@ -91,12 +107,14 @@ def _exchange(buyers, seller, key, pk, day, inventories):
         "The signed stock hold is missing.",
     )
     booked = next(row for row in held["pickups"] if row["status"] == "held")
-    for folder, need in zip(buyers, needs, strict=True):
+    for folder, need, terms in zip(buyers, needs, reviewed, strict=True):
         status = practice._alternative_buyer(folder, "status", "--proof", "proof.json")
         role = market.Round.from_dict(_json(folder / "buyer-alternative.json"))
         checked = buyer.inspect_update(role, need, _json(folder / "proof.json"))
         _require(
-            status == checked and status["receipt_id"] == booked["receipt_id"],
+            status == checked
+            and checked["terms"] == terms
+            and status["receipt_id"] == booked["receipt_id"],
             "Household and store receipts differ.",
         )
     practice._alternative_buyer(
@@ -136,19 +154,20 @@ async def _relay(coordinator, seller, buyers, supplier, final):
     return shop
 
 
-def _check_accounts(buyers, observed, unit_price):
+def _check_accounts(buyers, observed, unit_price, handout):
     from aitwin.vault import Vault
 
-    gains, notes = [], []
-    for folder, units, received in zip(buyers, practice._UNITS, _HANDOUT, strict=True):
+    gains, notes, charges = [], [], []
+    for folder, units, received in zip(buyers, practice._UNITS, handout, strict=True):
         role = market.Round.from_dict(_json(folder / "buyer-alternative.json"))
         need = decode_message((folder / "alternative-need.json").read_bytes())
         proof = _json(folder / "proof.json")
+        charge = buyer.inspect_update(role, need, proof)["terms"].get("pool")
         stamp = observed.timestamp()
         fields = dict(
             received=received,
             paid_minor=unit_price * received,
-            extra_minor=30,
+            extra_minor=charge["share_minor"] if charge else practice._SHARED_COST,
             observed_at=observed.isoformat(),
             on_hand=units // 3 + received,
             handoff=decode_message((folder / "handoff.json").read_bytes()),
@@ -162,19 +181,55 @@ def _check_accounts(buyers, observed, unit_price):
             )
         with Vault.open(path, practice._VAULT_PASSPHRASE) as vault:
             result = outcomes.read(vault.get(note), now=stamp)
+        if charge:
+            charges.append(charge)
         gains.append(result["net_vs_reference_minor"])
         notes.append(note)
         _require(
-            result["quoted_unit_minor"] == unit_price
+            result == preview
+            and result.get("pool") == charge
+            and result["extra_minor"] == fields["extra_minor"]
+            and result["quoted_unit_minor"] == unit_price
             and inserted
-            and result["handoff"]["collected"] == sum(_HANDOUT)
+            and result["handoff"]["collected"] == sum(handout)
             and result["received"] == received,
             "The encrypted household account is inconsistent.",
         )
-    return gains, notes
+    return gains, notes, charges
 
 
-async def _compare_accounts(coordinator, buyers, notes, closed_shop):
+def _pool_report(charges, handout, price, gains):
+    """Independently enumerate all ways to distribute the signed group quantity."""
+    shares = [charge["share_minor"] for charge in charges]
+    _require(
+        len({charge["allocation_id"] for charge in charges}) == 1
+        and sum(shares) == _POOL["expense_minor"]
+        and shares == [30, 18, 42],
+        "The signed offers did not cover a single balanced expense split.",
+    )
+    deliveries = list(distribution.splits(sum(handout), practice._UNITS))
+    scenarios = [distribution.gains(price, row, shares) for row in deliveries]
+    minima = list(map(min, zip(*scenarios, strict=True)))
+    equal = list(distribution.gains(price, handout, distribution.EQUAL))
+    _require(
+        len(deliveries) == 28
+        and minima == [charge["minimum_saving_minor"] for charge in charges] == [6, 6, 6]
+        and gains == list(distribution.gains(price, handout, shares))
+        and min(equal) == -6
+        and sum(gains) == sum(equal),
+        "The approved split failed the independent distribution comparison.",
+    )
+    return {
+        **_POOL,
+        "shares_minor": shares,
+        "minimum_units": [charge["minimum_units"] for charge in charges],
+        "minimum_savings_minor": minima,
+        "distributions_checked": len(deliveries),
+        "equal_share_gains_minor": equal,
+    }
+
+
+async def _compare_accounts(coordinator, buyers, notes, closed_shop, handout):
     """Reopen the journal for each household action after the retailer has gone offline."""
     from aitwin.vault import Vault
 
@@ -250,7 +305,7 @@ async def _compare_accounts(coordinator, buyers, notes, closed_shop):
 
     verified = 0
     for action in ("enroll", "submit", "status"):
-        for folder, uid, received in zip(buyers, notes, _HANDOUT, strict=True):
+        for folder, uid, received in zip(buyers, notes, handout, strict=True):
             summary = await visit(folder, uid, received, action)
             if action == "status":
                 _require(
@@ -270,7 +325,7 @@ async def _compare_accounts(coordinator, buyers, notes, closed_shop):
     )
 
 
-def _finish(folder, pk, receipt_id, now):
+def _finish(folder, pk, receipt_id, now, collected):
     """Exercise staff confirmation at the simulated pickup time."""
     from django.core.management import execute_from_command_line
 
@@ -292,7 +347,7 @@ def _finish(folder, pk, receipt_id, now):
         "--confirm",
         receipt_id,
         "--collected",
-        str(sum(_HANDOUT)),
+        str(collected),
         "--output",
         str(output),
     ]
@@ -304,8 +359,12 @@ def _finish(folder, pk, receipt_id, now):
     return signed
 
 
-def verify(root):
-    coordinator, seller, key, buyers, day, inventories, _ = practice._setup(root)
+def verify(root, *, pool=False):
+    # Assign the six missed units to the smallest household in the shared cost case.
+    handout = (24, 12, 30) if pool else (24, 18, 24)
+    expense = _POOL if pool else None
+    coordinator, seller, key, buyers, day, inventories, _ = practice._setup(root, pool=expense)
+    _require("pool" not in _json(seller / "option.json"), "The store received the cost policy.")
     policy = _json(seller / "policy.json")
     baseline = market.Supply.from_dict(policy)
     policy["pickup_floor"]["shortfall_units"] = 6
@@ -345,7 +404,7 @@ def verify(root):
         ) as port:
             for folder in buyers:
                 _write(folder / "coordinator.json", _route(port, "coordinator.pem"))
-            receipt_id = _exchange(buyers, seller, key, pk, day, inventories)
+            receipt_id = _exchange(buyers, seller, key, pk, day, inventories, expense)
 
     # After the services stop, reopen the shop's booking with the supplier's key.
     role = _pickup_round(seller)
@@ -356,8 +415,8 @@ def verify(root):
         pk,
     )
     now = role.pickup.starts_at + 1
-    final = _finish(seller, pk, receipt_id, now)
-    retry = supplier.finish(confirm=receipt_id, collected=sum(_HANDOUT), now=now + 1)
+    final = _finish(seller, pk, receipt_id, now, sum(handout))
+    retry = supplier.finish(confirm=receipt_id, collected=sum(handout), now=now + 1)
     _require(message_id(final) == message_id(retry), "Pickup retry changed the evidence.")
     report = supplier.report(now=now + 1)
     _require(
@@ -381,12 +440,14 @@ def verify(root):
     price = booking["unit_minor"]
     collected = report["group_units"]["collected"]
     reference_price = baseline.price(role, booking["quantity"])
-    household_gains, notes = _check_accounts(buyers, observed, price)
+    household_gains, notes, charges = _check_accounts(buyers, observed, price, handout)
     with (
         patch("humanai_coordination.handoff.time", return_value=observed.timestamp()),
         patch("humanai_coordination.outcomes.time", return_value=observed.timestamp()),
     ):
-        comparison = asyncio.run(_compare_accounts(coordinator, buyers, notes, closed_shop))
+        comparison = asyncio.run(
+            _compare_accounts(coordinator, buyers, notes, closed_shop, handout)
+        )
 
     def seller_gain(unit):
         floor = baseline.pickup_floor
@@ -406,9 +467,23 @@ def verify(root):
             Identity.load(folder / "identity.key").public_key.encode() not in public,
             "An individual buyer reached the store database.",
         )
+    if pool:
+        _require(len(charges) == len(buyers), "A signed expense share is missing.")
+        _require(
+            all(
+                field not in public
+                for field in (
+                    b'"pool"',
+                    b'"expense_minor"',
+                    b'"share_minor"',
+                    charges[0]["allocation_id"].encode(),
+                )
+            ),
+            "The store retained household expense data.",
+        )
     return {
         "synthetic": True,
-        "protocol": "oscar-pickup-v1",
+        "protocol": "oscar-pool-v1" if pool else "oscar-pickup-v1",
         "backend": "django-oscar",
         "currency": role.currency,
         "planned_shortfall": supplier.supply.pickup_floor.shortfall_units,
@@ -429,7 +504,8 @@ def verify(root):
         "on_hand_after": shop["num_in_stock"],
         "ordinary_allocation_after": shop["num_allocated"],
         "net_stock_after": shop["net_stock_level"],
-        "owner_reported_units": list(_HANDOUT),
+        "owner_reported_units": list(handout),
+        **({"pool": _pool_report(charges, handout, price, household_gains)} if pool else {}),
         "verified_owner_vaults": len(buyers),
         "signed_handoffs_retrieved": len(buyers),
         "count_check": comparison,
@@ -440,16 +516,22 @@ def verify(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--pool",
+        action="store_true",
+        help="share a fixed pickup expense under a six-unit shortfall",
+    )
     args = parser.parse_args()
     with TemporaryDirectory(prefix="humanai-store-") as directory:
         try:
-            result = verify(Path(directory))
+            result = verify(Path(directory), pool=args.pool)
         finally:
             from django.db import connections
 
             connections.close_all()
     if args.check:
-        path = Path(__file__).resolve().parents[1] / "research" / "oscar.json"
+        filename = "oscar-pool.json" if args.pool else "oscar.json"
+        path = Path(__file__).resolve().parents[1] / "research" / filename
         _require(result == _json(path), "Oscar pickup results changed.")
     print(json.dumps(result, indent=2))
 

@@ -4,50 +4,8 @@ import json
 from hashlib import sha256
 
 from . import count_mask, handoff, market
-from .agents import _eligible
+from .agents import _booking, _eligible
 from .messages import message_id
-
-
-def _booking(round_, state):
-    """Recover the approved roster from signed evidence after the round has closed."""
-    packet = state["reservation"]
-    reservation = packet["reservation"]
-    for item in ("request", "quote"):
-        if message_id(packet[item]) != reservation["payload"][f"{item}_id"]:
-            raise ValueError("The supplier packet differs from the approved reservation.")
-    for owner, message in state["withdrawals"].items():
-        withdrawal = market._read(round_, message, "withdrawal", (owner,), round_.coordinator)
-        need = state["needs"][owner]
-        market._need(market._read(round_, need, "need", round_.buyers, round_.coordinator))
-        if need["sender"] != owner or withdrawal != {"need_id": message_id(need)}:
-            raise ValueError("The withdrawal does not identify the household's need.")
-    members = state["needs"].keys() - state["withdrawals"].keys()
-    if (
-        len(members) < 2
-        or members != state["approvals"].keys()
-        or members != state["offers"].keys()
-    ):
-        raise ValueError("Expected all participating households' proposals and approvals.")
-    quantity = 0
-    for member in members:
-        need = state["needs"][member]
-        offer = state["offers"][member]
-        terms = market.review(round_, need, offer)
-        approval = market._read(
-            round_, state["approvals"][member], "approval", (member,), round_.coordinator
-        )
-        quote = offer["payload"]["quote"]
-        if (
-            need["sender"] != member
-            or approval != {"proposal_id": terms["proposal_id"]}
-            or terms["supplier"] != reservation["recipient"]
-            or reservation["payload"] != {**quote["payload"], "quote_id": message_id(quote)}
-        ):
-            raise ValueError("The household did not approve this pickup reservation.")
-        quantity += terms["quantity"]
-    if quantity != reservation["payload"]["quantity"]:
-        raise ValueError("The household needs do not cover the entire booking.")
-    return len(members)
 
 
 def _read(round_, state, sender, message, kind, handoff_id):

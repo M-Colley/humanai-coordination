@@ -4,6 +4,17 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Share a pickup expense before approving the order
+
+Three households need 72 diapers. The shop may hand over six fewer. If everyone pays 30p toward the trip, one household can lose 6p. The agents propose shares of 30p, 18p and 42p. Under the example's assumptions each household keeps at least 6p. Enter your own additional expenses and decide whether to approve the offer.
+
+```sh
+uv run --locked --group twin python -m humanai_coordination.practice --pickup --twin --pool
+uv run --locked --all-groups python scripts/verify_oscar.py --pool --check
+```
+
+[Try the decision and inspect all 351,624 combinations](docs/sharing.md) · [Store results](research/oscar-pool.json) · [What a price limit reveals](docs/sharing.md#what-the-coordinator-can-learn)
+
 ## Check a pickup with two other household agents
 
 ```sh
