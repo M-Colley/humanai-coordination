@@ -299,6 +299,32 @@ def _pickup_text(round_):
     return text
 
 
+def _sharing_text(round_):
+    if round_.approval_keys:
+        return (
+            "The coordinator sees your quantity, reference price, price limit and signed decisions. "
+            "The pinned supplier and other households see your public key and signed approval. "
+            "Group totals can reveal quantities. Your counts and private key stay local."
+            + (
+                " Pickup terms are shared. Price limits can reveal costs."
+                if round_.pickup
+                else ""
+            )
+        )
+    if round_.pool:
+        return (
+            "The coordinator sees your public key, quantity, price bounds, share "
+            "and signed decisions. Price limits can reveal personal costs. The shop "
+            "receives the group request and pickup terms. Your stock notes stay local."
+        )
+    if round_.pickup:
+        return (
+            _DISCLOSURE + " All agents see the pickup site, time window and handoff count. "
+            "Price limits can reveal personal costs."
+        )
+    return _DISCLOSURE
+
+
 def _outcome_lines(summary):
     details = []
     if not summary:
@@ -635,6 +661,8 @@ class OwnerConsole:
         )
         costs = self._costs()
         pickup = round_.pickup is not None
+        if not self.handoff_path:
+            self.disclosure.configure(text=_sharing_text(round_))
         if pickup:
             self.pickup_info.set(_pickup_text(round_))
             if not self.handoff_path:
@@ -645,17 +673,6 @@ class OwnerConsole:
                     else "Extra pickup cost for this order"
                 )
                 self.extra_label.configure(text=f"{label} ({units})")
-                self.disclosure.configure(
-                    text=(
-                        "The coordinator sees your public key, quantity, price bounds, share "
-                        "and signed decisions. Price limits can reveal personal costs. The shop "
-                        "receives the group request and pickup terms. Your stock notes stay local."
-                        if round_.pool
-                        else _DISCLOSURE
-                        + " All agents see the pickup site, time window and handoff count. "
-                        "Price limits can reveal personal costs."
-                    )
-                )
         acceptable = not pickup or costs is not None
         terms = self.summary.get("terms") if self.summary else None
         pool = terms.get("pool") if terms else None
@@ -681,9 +698,8 @@ class OwnerConsole:
         can_decline = bool(
             pickup and round_.pickup.previous_round_id and not saved and phase is None
         )
-        self.buttons["withdraw"].configure(
-            text="Decline new round" if can_decline else "Withdraw my need"
-        )
+        withdraw = "Withdraw and end round" if round_.approval_keys else "Withdraw my need"
+        self.buttons["withdraw"].configure(text="Decline new round" if can_decline else withdraw)
         for entry in self.cost_inputs:
             entry.configure(
                 state="disabled"
@@ -731,8 +747,14 @@ class OwnerConsole:
             self.headline.set("Enter your pickup expenses to check your net saving.")
         elif pickup and saved and phase is None and not acceptable:
             self.headline.set("Your saved price limit may fall short of your net saving target.")
-        if phase == "withdrawn":
-            self.headline.set("Withdrawal verified. This need is no longer active.")
+        if phase == "no_deal" and round_.approval_keys:
+            self.headline.set("Round closed. No stock reserved.")
+        elif phase == "withdrawn":
+            self.headline.set(
+                "Withdrawal verified. The round ended for everyone."
+                if round_.approval_keys
+                else "Withdrawal verified. This need is no longer active."
+            )
         elif self.history_error and (phase is None or phase in _WITHDRAW_PHASES):
             self.headline.set(self.history_error)
         elif lowest is not None:
@@ -749,6 +771,18 @@ class OwnerConsole:
                 if self.handoff
                 else "Refresh status to verify the group handoff."
             )
+        if round_.approval_keys:
+            if phase == "reserved":
+                count = self.summary["verified_approvals"]
+                self.headline.set(
+                    self.headline.get()
+                    + f"\nVerified all {count} household approvals for this plan."
+                )
+            elif phase is None or phase in _WITHDRAW_PHASES or phase == "reserving":
+                self.headline.set(
+                    self.headline.get()
+                    + f"\nAll {len(round_.approval_keys)} households must approve the same plan."
+                )
         if saved:
             need = self.need["payload"]
             details = [
@@ -768,7 +802,9 @@ class OwnerConsole:
         if saved:
             verification.append(f"Need ID {message_id(self.need)}")
         if terms is not None:
-            if pool:
+            if "plan_id" in terms:
+                verification.append(f"Group plan ID {terms['plan_id']}")
+            if pool and pool["allocation_id"] != terms.get("plan_id"):
                 verification.append(f"Allocation ID {pool['allocation_id']}")
             verification.extend(
                 [
@@ -797,6 +833,14 @@ class OwnerConsole:
                 ),
                 "Savings assume payment only for units received and a fixed share of the "
                 "group cost. The estimate excludes the cost of replacing missing units.",
+                "",
+                *text,
+            ]
+        if round_.approval_keys and (phase is None or phase in _WITHDRAW_PHASES):
+            text = [
+                "Group approval",
+                "The supplier checks every signature before holding stock. "
+                "Withdrawing ends this round for everyone.",
                 "",
                 *text,
             ]
@@ -829,6 +873,7 @@ class OwnerConsole:
         if verification:
             text.extend(["", "Verification details", *verification])
         headings = {
+            "Group approval",
             "Available alternative",
             "Shared expense",
             "Saved signed need",
@@ -971,6 +1016,17 @@ class OwnerConsole:
                 if "alternative" in result and not self.handoff_path
                 else _PHASES[result["phase"]]
             )
+            if self.owner.round.approval_keys:
+                if result["phase"] == "no_deal" and "alternative" not in result:
+                    self.status.set("The coordinator closed the round without a reservation.")
+                elif result["phase"] == "review" and result.get("approved"):
+                    self.status.set(
+                        "Your approval is recorded. Refresh status to check the group decision."
+                    )
+                elif result["phase"] == "reserving":
+                    self.status.set(
+                        "Your approval is verified. The supplier reservation is pending."
+                    )
             if self.history_error and result["phase"] in _WITHDRAW_PHASES:
                 self.status.set(
                     "Approval is unavailable. You can withdraw this need or check its status."

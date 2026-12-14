@@ -7,8 +7,10 @@ An owner selects dated counts in [HumanAI Twin](https://github.com/M-Colley/huma
 Use Python with Tk and a graphical display. Run this command from a Coordination checkout with [uv](https://docs.astral.sh/uv/).
 
 ```sh
-uv run --locked --group twin humanai-practice --pickup --twin --pool --choose-counts
+uv run --locked --group twin humanai-practice --pickup --twin --pool --choose-counts --unanimous
 ```
+
+The practice shares fresh public keys among the simulated participants. [Review what each household can verify and learn](consent.md) before using independent agents.
 
 1. Choose **Scan counts**. The agent reads encrypted pages on this computer. The window displays stock notes that match the requested item and have recall permission. The list starts with no selection.
 2. Review the four synthetic counts. Choose **Select all** and **Use selected counts**. Each row also toggles with a click or the Space key. The daily rate is four diapers. The household has 12 left. Nine days of coverage require 24 more units.

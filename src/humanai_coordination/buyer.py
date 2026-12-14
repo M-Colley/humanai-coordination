@@ -39,11 +39,15 @@ def inspect_update(round_, need, update):
         raise ValueError("Unknown round outcome.")
     extra = ("reservation", "receipt") if phase == "reserved" else ()
     report = {"phase": phase, "approved": False}
+    if phase in ("collecting", "awaiting_quotes", "no_deal") and (
+        result.get("proposal") is not None or result.get("approval") is not None
+    ):
+        raise ValueError("This phase cannot include a proposal or approval.")
+    if phase == "review" and result.get("proposal") is None:
+        raise ValueError("A review requires a proposal.")
     if phase == "no_deal" and "alternative" in result:
         from .alternatives import revised
 
-        if result.get("approval") is not None or result.get("proposal") is not None:
-            raise ValueError("A closed pickup cannot also have an open proposal.")
         option = revised(round_, result["alternative"])
         report["alternative"] = option.to_dict()
         extra = ("alternative",)
@@ -53,7 +57,7 @@ def inspect_update(round_, need, update):
         report["terms"] = market.review(round_, need, proposal)
     if result["approval"] is not None:
         approval = _read(round_, result["approval"], "approval", (buyer,), round_.coordinator)
-        if proposal is None or approval != {"proposal_id": message_id(proposal)}:
+        if proposal is None or approval != market._approval(round_, proposal):
             raise ValueError("The proposal differs from the buyer's approval.")
         report["approved"] = True
     if phase in ("reserved", "reserving", "declined") and not report["approved"]:
@@ -67,6 +71,11 @@ def inspect_update(round_, need, update):
             "reservation_id": message_id(result["reservation"]),
         }:
             raise ValueError("The receipt does not cover the approved quote.")
+        if round_.approval_keys:
+            from . import consent
+
+            consent.check_owner(round_, result["reservation"], proposal, result["approval"])
+            report["verified_approvals"] = len(round_.approval_keys)
         report["receipt_id"] = message_id(result["receipt"])
         report["group_quantity"] = receipt["quantity"]
     return report
@@ -166,6 +175,8 @@ async def contact(
     summary = inspect_update(round_, need, update)
     if command == "withdraw" and summary["phase"] != "withdrawn":
         raise ValueError("The coordinator did not acknowledge withdrawal.")
-    if command == "approve" and not summary.get("approved"):
+    if command == "approve" and (
+        not summary.get("approved") or update["payload"]["result"]["approval"] != message
+    ):
         raise ValueError("The coordinator did not acknowledge this approval.")
     return summary, update

@@ -279,10 +279,11 @@ class Coordinator:
             if not need or payload != {"need_id": message_id(need)}:
                 raise ValueError("Expected withdrawal of this buyer's need.")
             state["withdrawals"][sender] = msg
-            state.update(approvals={}, offers={}, phase="collecting", notified=[])
+            phase = "no_deal" if self.round.approval_keys else "collecting"
+            state.update(approvals={}, offers={}, phase=phase, notified=[])
         else:
             offer = state["offers"].get(sender)
-            if not offer or payload != {"proposal_id": message_id(offer)}:
+            if not offer or payload != market._approval(self.round, offer):
                 raise ValueError("Approval must identify the current proposal.")
             state["approvals"][sender] = msg
         return True

@@ -73,7 +73,7 @@ Both `humanai-live approve` and `humanai-coordinate approve` accept `--extra-pic
 
 ## What the coordinator can learn
 
-The supplier sees the quantity and pickup agreement for the group. Each buyer sees its own charge. The coordinator sees the individual signed needs, reference prices, limits and the complete split. Buyers rely on the coordinator for the other households' evidence and the completeness of the roster. Each signed offer commits to an allocation identifier. A household alone cannot independently establish that a dishonest coordinator collected every approval. A matching pickup total also leaves the actual distribution uncertain.
+The supplier sees the quantity and pickup agreement for the group. Each buyer sees its own charge. The coordinator sees the individual signed needs, reference prices, limits and the complete split. In the default mode, buyers rely on the coordinator for the other households' evidence and the completeness of the roster. Each signed offer commits to an allocation identifier. Add [independently verified household keys](consent.md) to check every approval and the two totals. The invited group then stays fixed. A withdrawal ends that round. A matching pickup total also leaves the actual distribution uncertain.
 
 ```sh
 uv run --locked --group twin python scripts/verify_disclosure.py --check

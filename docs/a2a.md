@@ -29,4 +29,8 @@ Structured protobuf [Value](https://protobuf.dev/reference/protobuf/google.proto
 
 For a shared 90p expense, the three agents review charges of 30p, 18p and 42p. At six missing units each buyer has a worst-case gain of 6p before personal costs. An extra 6p leaves one buyer with zero in the worst case. Its agent withholds approval. The coordinator cannot finalize with two approvals. A separate scripted decision with zero personal cost permits completion. [Assumptions and interactive veto](sharing.md)
 
-The supplier sees the group item, region, currency, deadline, pickup terms, quantity, price and transaction keys. The test checks the reservation for household keys, private price fields and charge fields. The supplier trusts the coordinator's attestation. Only the coordinator sees all household approvals. A malicious coordinator or repeated changes to the group can disclose private information. The transport test provides no anonymity guarantee. It models a local stock hold and moves no money.
+The supplier sees the group item, region, currency, deadline, pickup terms, quantity, price and transaction keys. The test checks the reservation for household keys, private price fields and charge fields. In this default run the supplier trusts the coordinator's attestation. Only the coordinator sees all household approvals. A malicious coordinator or repeated changes to the group can disclose private information. The transport test provides no anonymity guarantee. It models a local stock hold and moves no money.
+
+## Verify signatures at the supplier
+
+Run `uv run --locked --group a2a python scripts/verify_a2a_pickup.py --unanimous --check`. With a [fixed invitation](consent.md) the supplier checks each signature before reserving the stock. A coordinator signs a reservation with one approval removed. The supplier rejects it. The supplier already knows the public keys through the invitation. [Expected results](../research/a2a-consent.json)

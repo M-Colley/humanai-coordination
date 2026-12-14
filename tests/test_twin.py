@@ -145,12 +145,11 @@ def test_recheck_before_export_blocks_changed_or_unavailable_evidence(
 def test_stock_cli_reopens_same_vault_and_uses_the_exact_preview(
     counts, tmp_path, monkeypatch, capsys
 ):
-    from dataclasses import asdict
 
     r, owner, vault, ids = counts
     owner.save(tmp_path / "buyer.key")
     config = tmp_path / "round.json"
-    config.write_text(json.dumps(asdict(r)), encoding="utf-8")
+    config.write_text(json.dumps(r.to_dict()), encoding="utf-8")
     args = ["--round", str(config), "--vault", str(tmp_path / "counts.vault"), "--ids", *ids]
     for k, v in POLICY.items():
         args.extend(["--" + k.replace("_", "-"), str(v)])

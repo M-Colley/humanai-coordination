@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "humanai-coordination"
-version = "0.8.0"
+version = "0.9.0"
 description = "Owner-authorized coordination between personal agents and supplier agents"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -12,6 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "cryptography>=45",
+    "pynacl>=1.6.2",
     "websockets>=17.4",
 ]
 

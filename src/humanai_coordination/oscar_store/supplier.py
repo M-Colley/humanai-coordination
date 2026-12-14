@@ -137,6 +137,7 @@ class OscarSupplier:
             if (
                 parent.coordinator != self.round.coordinator
                 or parent.suppliers != self.round.suppliers
+                or parent.approval_keys != self.round.approval_keys
                 or parent.region != self.round.region
                 or parent.sku != self.round.sku
                 or parent.currency != self.round.currency

@@ -39,6 +39,12 @@ jobs:
         run: uv run --locked --group twin python scripts/verify_stock_notes.py --check
       - name: Verify the signed A2A exchange over loopback TLS
         run: uv run --locked --group a2a python scripts/verify_a2a_pickup.py --check
+      - name: Verify household approvals across both transports and the store
+        if: runner.os == 'Linux'
+        run: |
+          uv run --locked --group a2a python scripts/verify_a2a_pickup.py --unanimous --check
+          uv run --locked --all-groups python scripts/verify_oscar.py --unanimous --check
+          uv run --locked python scripts/verify_consent.py --check
       - run: uv run --locked --all-groups python scripts/verify_oscar.py --check
       - run: uv run --locked --all-groups python scripts/verify_oscar.py --pool --check
       - run: uv run --locked --group twin python scripts/verify_disclosure.py --check

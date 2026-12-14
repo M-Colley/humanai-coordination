@@ -1,7 +1,7 @@
 """Exercise the local inventory forecast and owner approval path."""
 
 import json
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from time import time
 
@@ -170,7 +170,7 @@ def test_cli_preview_and_sign_exact_new_file(buyer_round, tmp_path, capsys, monk
     key = tmp_path / "owner.key"
     owner.save(key)
     round_path = tmp_path / "round.json"
-    round_path.write_text(json.dumps(asdict(model)), encoding="utf-8")
+    round_path.write_text(json.dumps(model.to_dict()), encoding="utf-8")
     facts = tmp_path / "inventory.json"
     facts.write_text(json.dumps(records(current)), encoding="utf-8")
     output = tmp_path / "need.json"

@@ -9,7 +9,7 @@ This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humana
 Try the workflow from this checkout with [uv](https://docs.astral.sh/uv/), Python 3.12, Tk and a graphical display. The example uses a disposable encrypted vault. All agents run on this computer.
 
 ```sh
-uv run --python 3.12 --locked --group twin humanai-practice --pickup --twin --pool --choose-counts
+uv run --python 3.12 --locked --group twin humanai-practice --pickup --twin --pool --choose-counts --unanimous
 ```
 
 Choose **Scan counts**, **Select all** and **Use selected counts**. The household used four diapers per day and has 12 left. The forecast suggests 24 more. You can inspect the request, decline to join, compare pickup offers, veto an expense, approve the selected proposal and record what you received. [Step-by-step decisions and setup for your own vault](docs/twin.md)
@@ -17,6 +17,12 @@ Choose **Scan counts**, **Select all** and **Use selected counts**. The househol
 ![Four owner-approved stock notes selected in the local count picker](docs/stock-picker.png)
 
 The optional scan reads encrypted pages locally. The picker shows only matching stock notes approved for recall. You can still choose specific IDs without scanning the whole vault. When a vault changes between selection and transmission, the window blocks a new decision from that selection. A saved signed file has its own lifetime. Reopening it separately cannot recover the original stock permissions.
+
+## Verify the decision of every household
+
+The owner window can check every invited household's signature against the same plan. The supplier checks those signatures before holding stock. Each household can verify its own charge and the group totals without receiving another household's itemized bill. This experiment shares the invited public keys with all participants. [Set up an invitation, verify a receipt and reproduce the tests](docs/consent.md)
+
+![The owner window confirms three approvals after checking the signed reservation](docs/consent-receipt.png)
 
 ## Share a pickup expense before approving the order
 
@@ -143,7 +149,7 @@ The command prints the lowercase hexadecimal public key. Agree on the round term
 }
 ```
 
-Create a separate round file for each role. Keep the same round terms, coordinator key, and supplier keys in each file. The coordinator lists the participating buyer keys. Each buyer's file lists only their own key in `buyers`. Each supplier's file uses `"buyers": []`.
+Create a separate round file for each role. Keep the same round terms, coordinator key, and supplier keys in each file. The coordinator lists the participating buyer keys. Each buyer's file lists only their own key in `buyers`. Each supplier's file uses `"buyers": []`. For independent verification, [add the same `approval_keys` to every file](docs/consent.md#prepare-a-real-invitation) before anyone joins.
 
 Each supplier prepares their own private supply policy. Prices are integers in minor currency units. For GBP, 420 represents £4.20. Use the agreed all-in unit price at each quantity tier.
 
@@ -217,7 +223,7 @@ The examples use role-specific round files and names for messages that each role
 
 Signatures authenticate the sender and bind the message contents. Use private delivery and protected local storage for files addressed to a specific role. File contents remain readable to anyone with access. Small groups and outside information can reveal individual quantities from an aggregate, including to other participants.
 
-Buyers trust the coordinator to include received withdrawals and disclose the quotes fairly. The supplier trusts the coordinator's attestation that every participating buyer approved. The supplier verifies the signed reservation against its own quote. The coordinator holds the underlying approvals. A signed withdrawal affects matching decisions when the coordinator receives it.
+Buyers trust the coordinator to include received withdrawals and disclose the quotes fairly. With the default configuration, the supplier trusts the coordinator's attestation that every participating buyer approved. With `approval_keys`, the supplier and buyers also verify each household signature on the reservation. A withdrawal before finalization ends that fixed group round. The supplier verifies the signed reservation against its own quote. The coordinator holds the underlying approvals. A signed withdrawal affects matching decisions when the coordinator receives it.
 
 ```sh
 uv run humanai-coordinate withdraw --round buyer-a-round.json --key buyer-a.key --need buyer-a-need.json --output buyer-a-withdrawal.json
