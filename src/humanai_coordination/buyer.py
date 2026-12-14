@@ -95,7 +95,17 @@ async def collection(round_, owner, endpoint, need, update):
     return signed
 
 
-async def contact(round_, owner, endpoint, need, command, *, confirm=None):
+async def contact(
+    round_,
+    owner,
+    endpoint,
+    need,
+    command,
+    *,
+    confirm=None,
+    extra_pickup_minor=0,
+    minimum_gain_minor=1,
+):
     """Return a private summary and the signed evidence for this interaction."""
     if owner.public_key not in round_.buyers:
         raise ValueError("Use the buyer's own round and key.")
@@ -132,7 +142,13 @@ async def contact(round_, owner, endpoint, need, command, *, confirm=None):
         if previous["phase"] != "review":
             raise ValueError("There is no open proposal to approve.")
         message = market.approve(
-            round_, owner, need, proof["payload"]["result"]["proposal"], confirm=confirm
+            round_,
+            owner,
+            need,
+            proof["payload"]["result"]["proposal"],
+            confirm=confirm,
+            extra_pickup_minor=extra_pickup_minor,
+            minimum_gain_minor=minimum_gain_minor,
         )
     else:
         raise ValueError("Unknown buyer action.")

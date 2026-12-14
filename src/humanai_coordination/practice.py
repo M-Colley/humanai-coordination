@@ -164,7 +164,12 @@ def main(argv=None):
         action="store_true",
         help="use an encrypted synthetic stock history with --pickup",
     )
+    parser.add_argument(
+        "--pool", action="store_true", help="review a shared pickup expense with --pickup"
+    )
     args = parser.parse_args(argv)
+    if args.pool and not args.pickup:
+        parser.error("--pool requires --pickup")
     if args.twin and not args.pickup:
         parser.error("--twin requires --pickup")
     try:
@@ -179,7 +184,9 @@ def main(argv=None):
             if args.pickup:
                 from .pickup_practice import practice_owner
 
-                owner = stack.enter_context(practice_owner(Path(temp), encrypted=args.twin))
+                owner = stack.enter_context(
+                    practice_owner(Path(temp), encrypted=args.twin, pool=args.pool)
+                )
             else:
                 owner = DemoOwner(Path(temp))
             root = tk.Tk()

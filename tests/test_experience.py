@@ -250,3 +250,18 @@ def test_history_cli_preview_and_publish(followup, tmp_path, monkeypatch, capsys
         == 0
     )
     assert decode_message(dest.read_bytes())["payload"]["max_unit_minor"] == 25
+
+
+@pytest.mark.parametrize(("previous", "minimum"), [(0, 18), (10, 14)])
+def test_pool_preview_uses_both_shortfall_and_selected_experience(followup, previous, minimum):
+    from humanai_coordination.market import CostPool
+
+    vault, owner, later, ids, booked = followup
+    key = remember(vault, booked, received=24, paid_minor=624, extra_minor=previous)
+    shared = replace(later, pool=CostPool(90, 6))
+    policy = {**POLICY, "extra_pickup_minor": 0}
+    report = twin.preview(vault, shared, owner.public_key, ids, outcome_ids=[key], **policy)
+    assert report["max_unit_minor"] == 28 and report["minimum_units"] == 18
+    assert report["full_order_net_at_cap_minor"] == 24
+    assert report["minimum_net_saving_minor"] == minimum
+    assert "excludes your share" in report["reason"]

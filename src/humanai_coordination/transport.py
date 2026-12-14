@@ -119,7 +119,7 @@ async def exchange(round_, owner, peer, endpoint, body, *, send_guard=nullcontex
         hello = _read(round_, greeting, "hello", (peer,), None)
         _shape(hello, "nonce", "agreement")
         _key(hello["nonce"])
-        if hello["agreement"] != _agreement(round_):
+        if hello["agreement"] != _agreement(round_, supplier=peer in round_.suppliers):
             raise ValueError("The peer has different round terms or supplier keys.")
         signed = owner.sign(
             "deliver",
@@ -168,7 +168,12 @@ async def listen(
                 greeting = identity.sign(
                     "hello",
                     active.round_id,
-                    {"nonce": secrets.token_hex(32), "agreement": _agreement(active)},
+                    {
+                        "nonce": secrets.token_hex(32),
+                        "agreement": _agreement(
+                            active, supplier=identity.public_key in active.suppliers
+                        ),
+                    },
                 )
                 await ws.send(_canonical(greeting))
                 incoming = decode_message(await ws.recv())

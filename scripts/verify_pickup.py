@@ -64,7 +64,9 @@ def _sign(directory, units, day, ids, *, alternative=False):
     output = "alternative-need.json" if alternative else "need.json"
     round_ = Round.from_dict(_json(directory / name))
     owner = Identity.load(directory / "identity.key")
-    extra_cost = _SHARED_COST if alternative else 0
+    # A pooled expense is allocated when the quote arrives. It is separate
+    # from any personal travel expense in the inventory forecast.
+    extra_cost = _SHARED_COST if alternative and round_.pool is None else 0
     policy = {
         "target_days": 9,
         "pack_size": 6,
@@ -78,6 +80,10 @@ def _sign(directory, units, day, ids, *, alternative=False):
     with Vault.open(path, _VAULT_PASSPHRASE) as vault:
         review = twin.preview(vault, round_, owner.public_key, ids, **policy)
         _check_forecast(review, units)
+        _require(
+            review.get("pool") == round_.to_dict().get("pool"),
+            "The household forecast changed the shared expense policy.",
+        )
         twin.publish(
             vault, round_, owner, ids, directory / output, confirm=review["preview_id"], **policy
         )
@@ -85,7 +91,8 @@ def _sign(directory, units, day, ids, *, alternative=False):
         path.read_bytes() == before, "Approving a pickup changed the selected Twin inventory."
     )
     need = decode_message((directory / output).read_bytes())
-    expected_cap = min(28, (_DIRECT_UNIT * units - extra_cost - 1) // units)
+    protected_units = units - round_.pool.shortfall_units if round_.pool else units
+    expected_cap = min(28, (_DIRECT_UNIT * protected_units - extra_cost - 1) // protected_units)
     _require(
         need["round_id"] == round_.round_id
         and need["sender"] == owner.public_key
@@ -101,7 +108,7 @@ def _sign(directory, units, day, ids, *, alternative=False):
     return need
 
 
-def _setup(root):
+def _setup(root, *, pool=None):
     coordinator = root / "coordinator"
     supplier = root / "supplier"
     buyers = [root / f"buyer-{number}" for number in range(1, 4)]
@@ -124,7 +131,10 @@ def _setup(root):
     }
     for directory, buyer_keys in ((coordinator, owners), (supplier, [])):
         _write(directory / "round.json", {**original, "buyers": buyer_keys})
-        _write(directory / "option.json", alternative)
+        option = (
+            dict(alternative, pool=pool) if directory == coordinator and pool else alternative
+        )
+        _write(directory / "option.json", option)
         _invoke(directory, _LIVE, "cert", "tls", "--host", _HOST)
     copyfile(supplier / "tls" / "public.pem", coordinator / "supplier.pem")
     _write(

@@ -86,11 +86,17 @@ def _review(vault, round_, buyer, ids, policy, outcome_ids):
                 policy = {**policy, "max_unit_minor": limit}
                 report = household.preview_need(round_, buyer, inventory, **policy)
                 report["owner_limit_minor"] = history["owner_limit_minor"]
-                report["full_order_net_at_cap_minor"] = report["minimum_net_saving_minor"]
-                report["minimum_net_saving_minor"] = history["lowest_net_at_cap_minor"]
-                report["reason"] = (
-                    "The price limit meets your gain target in every selected pickup scenario."
+                report["full_order_net_at_cap_minor"] = (
+                    report["quantity"] * (report["reference_unit_minor"] - limit)
+                    - report["extra_pickup_minor"]
                 )
+                report["minimum_net_saving_minor"] = min(
+                    report["minimum_net_saving_minor"], history["lowest_net_at_cap_minor"]
+                )
+                if not round_.pool:
+                    report["reason"] = (
+                        "The price limit meets your gain target in every selected pickup scenario."
+                    )
             report["pickup_history"] = history
     local_id = report["preview_id"]
     if local_id is not None:

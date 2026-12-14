@@ -36,6 +36,8 @@ jobs:
           test -x "$HUMANAI_TEST_POSTGRES_BIN/initdb"
           uv run --locked --all-groups --with 'psycopg[binary]==3.3.10' pytest -q -rs tests/test_oscar_checkout.py::test_concurrent_checkout_and_pickup
       - run: uv run --locked --all-groups python scripts/verify_oscar.py --check
+      - run: uv run --locked --all-groups python scripts/verify_oscar.py --pool --check
+      - run: uv run --locked --group twin python scripts/verify_disclosure.py --check
       - run: uv run --locked python scripts/check_pickup_distribution.py research/oscar.json --check
       - run: uv run --locked python scripts/verify_count_load.py --members 12
       - run: uv run --locked humanai-coordinate demo

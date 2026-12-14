@@ -12,7 +12,7 @@ from websockets.exceptions import WebSocketException
 from .agents import Coordinator, Supplier
 from .alternatives import paired
 from .buyer import collection, contact
-from .cli import _configuration, _message, _require_new, _write_message
+from .cli import _approval_options, _configuration, _message, _require_new, _write_message
 from .market import Round, Supply, _shape
 from .messages import Identity
 from .transport import Endpoint, certificate, listen
@@ -68,6 +68,7 @@ def _parser():
                     help="save verified alternative as a new local buyer round",
                 )
             if name == "approve":
+                _approval_options(cmd)
                 cmd.add_argument(
                     "--confirm", required=True, help="the exact proposal ID from status"
                 )
@@ -113,6 +114,8 @@ async def _run(args):
             need,
             args.command,
             confirm=getattr(args, "confirm", None),
+            extra_pickup_minor=getattr(args, "extra_pickup_minor", 0),
+            minimum_gain_minor=getattr(args, "minimum_gain_minor", 1),
         )
         if getattr(args, "save_handoff", None):
             statement = await collection(round_, key, route, need, update)

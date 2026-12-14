@@ -12,7 +12,7 @@ from websockets.exceptions import WebSocketException
 
 from . import ledger, market
 from .market import _need, _quote, _read, _request, _shape
-from .messages import _open_private_file, message_id
+from .messages import _canonical, _open_private_file, message_id
 from .transport import exchange
 
 
@@ -181,6 +181,37 @@ class _Journal:
         return version + 1
 
 
+def _booking(round_, state):
+    """Authenticate a stored packet. Approved retries can outlive a round's deadline."""
+    packet = _shape(state["reservation"], "request", "quote", "reservation")
+    needs = state["needs"]
+    if set(needs) != set(round_.buyers) or any(k != m["sender"] for k, m in needs.items()):
+        raise ValueError("The booking must account for every invited household.")
+    for owner, message in state["withdrawals"].items():
+        withdrawal = _read(round_, message, "withdrawal", (owner,), round_.coordinator)
+        need = needs[owner]
+        _need(_read(round_, need, "need", (owner,), round_.coordinator))
+        if withdrawal != {"need_id": message_id(need)}:
+            raise ValueError("The withdrawal does not identify the household's need.")
+    members = needs.keys() - state["withdrawals"].keys()
+    offers, approvals = state["offers"], state["approvals"]
+    if (
+        members != offers.keys()
+        or members != approvals.keys()
+        or any(offers[k]["recipient"] != k or approvals[k]["sender"] != k for k in members)
+    ):
+        raise ValueError("Expected each participating household's proposal and approval.")
+    supplier, expected = market._accepted(
+        round_, (needs[key] for key in members), offers.values(), approvals.values()
+    )
+    claims = _read(round_, packet["reservation"], "reservation", (round_.coordinator,), supplier)
+    if _canonical(claims) != _canonical(expected) or any(
+        message_id(packet[k]) != expected[f"{k}_id"] for k in ("request", "quote")
+    ):
+        raise ValueError("The supplier packet differs from the approved reservation.")
+    return len(members)
+
+
 def _eligible(round_, state, sender, need_id, receipt_id):
     """Limit post-pickup actions to approved households in this exact booking."""
     if (
@@ -278,6 +309,10 @@ class Coordinator:
             return
         active = [n for k, n in state["needs"].items() if k not in state["withdrawals"]]
         if phase == "reserving":
+            try:
+                await asyncio.to_thread(_booking, self.round, state)
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise ValueError("Expected complete signed booking evidence.") from exc
             packet = state["reservation"]
             receipt = await self._ask(packet["reservation"]["recipient"], packet)
             state.update(receipt=receipt, phase="reserved" if receipt else "declined")
@@ -304,11 +339,11 @@ class Coordinator:
                 self._journal.save(version, state)
                 return
             quotes = [result for result in results if result is not None]
-            cap = min(n["payload"]["max_unit_minor"] for n in active)
-            if not any(q["payload"]["unit_minor"] <= cap for q in quotes):
+            try:
+                proposals = market.propose(self.round, self.identity, active, request, quotes)
+            except market.NoAffordablePlan:
                 state.update(phase="no_deal")
             else:
-                proposals = market.propose(self.round, self.identity, active, request, quotes)
                 state.update(offers={p["recipient"]: p for p in proposals}, phase="review")
         elif len(state["approvals"]) == len(active):
             reservation = market.finalize(

@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+from .buyer import inspect_update
 from .cli import _message
 from .console import _handoff_text, _price
 from .experience import replay
@@ -29,10 +30,13 @@ def _repeat(report, limit):
 
 
 class OutcomeDialog:
-    def __init__(self, parent, owner, need, proof, *, handoff=None, handoff_path=None):
+    def __init__(
+        self, parent, owner, need, proof, *, handoff=None, handoff_path=None, practice_extra=0
+    ):
         import tkinter as tk
         from tkinter import ttk
 
+        terms = inspect_update(owner.round, need, proof)["terms"] if owner.round.pool else None
         self.owner, self.need, self.proof = owner, need, proof
         self.handoff, self.handoff_path = handoff, handoff_path
         self.simulated_time = getattr(owner, "simulated_time", None)
@@ -66,6 +70,12 @@ class OutcomeDialog:
                 _handoff_text(handoff)
                 + "\nEnter the units your household received and your final count."
             )
+        if terms:
+            share = terms["pool"]["share_minor"]
+            notice += (
+                f"\nAgreed share {_price(share, round_.currency)}. "
+                "Enter your actual share and personal expenses together as one extra cost."
+            )
         self.notice = ttk.Label(frame, text=notice, wraplength=width)
         self.notice.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 10))
         self.entries = {}
@@ -73,8 +83,16 @@ class OutcomeDialog:
         fields = [
             ("observed_at", "Count time with UTC offset", stamp.isoformat()),
             ("received", "Units received from this order", "24"),
-            ("paid_minor", f"Total paid for items ({money})", "624"),
-            ("extra_minor", f"Extra pickup expenses ({money})", "90"),
+            (
+                "paid_minor",
+                f"Total paid for items ({money})",
+                str(terms["total_minor"]) if terms else "624",
+            ),
+            (
+                "extra_minor",
+                f"Extra pickup expenses ({money})",
+                str(share + practice_extra) if terms else "90",
+            ),
             ("other_restocked", "Other units added since last tally", "0"),
             ("on_hand", "Units on hand after pickup", "32"),
         ]
@@ -168,12 +186,23 @@ class OutcomeDialog:
         self.save_button.configure(state="normal")
         net = _price(report["net_vs_reference_minor"], report["currency"])
         reference = _price(report["reference_unit_minor"], report["currency"])
+        expense = ""
+        if pool := report.get("pool"):
+            expense = (
+                f"Agreed share {_price(pool['share_minor'], report['currency'])}. "
+                f"Actual total extra cost {_price(report['extra_minor'], report['currency'])}.\n"
+            )
+            if (
+                report["received"] < pool["minimum_units"]
+                or report.get("handoff", {}).get("released", 0) > pool["shortfall_units"]
+            ):
+                expense += "The shortage exceeded the allowance.\n"
         self.repeat = _repeat(report, self.need["payload"]["max_unit_minor"])
         self.status.configure(
             text=(
                 f"Received {report['received']} of {report['reserved']} units. "
                 f"Counted {report['on_hand']} on hand after adding {report['restocked']}.\n"
-                f"Net saving after expenses is {net} against {reference} per received unit.\n"
+                f"{expense}Net saving after expenses is {net} against {reference} per received unit.\n"
                 f"{self.repeat}"
             )
         )

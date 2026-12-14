@@ -48,6 +48,18 @@ def _record(args):
         "Use zero for any amount that did not apply.",
         file=sys.stderr,
     )
+    if round_.pool:
+        from .buyer import inspect_update
+
+        verified = inspect_update(round_, need, proof)
+        if verified["phase"] != "reserved":
+            raise ValueError("Only a signed stock reservation can support an outcome.")
+        share = verified["terms"]["pool"]["share_minor"]
+        print(
+            f"Approved share of common expenses: {share} minor units. Include your actual share "
+            "once in additional expenses, together with personal costs.",
+            file=sys.stderr,
+        )
     fields = {
         "observed_at": _prompt("Count time in ISO 8601 with UTC offset:").strip(),
         "received": _whole("Units actually received from this pickup:"),

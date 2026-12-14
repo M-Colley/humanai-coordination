@@ -15,12 +15,15 @@ def describe(round_):
         "round_id": round_.round_id,
         "expires_at": round_.expires_at,
         "pickup": asdict(round_.pickup),
+        **({"pool": asdict(round_.pool)} if round_.pool else {}),
     }
 
 
 def revised(original, option):
     """Adopt new pickup terms while retaining this role's local roster and item."""
-    market._shape(option, "round_id", "expires_at", "pickup")
+    extra = ("pool",) if isinstance(option, dict) and "pool" in option else ()
+    market._shape(option, "round_id", "expires_at", "pickup", *extra)
+    pool = market.CostPool.from_dict(option["pool"]) if extra else None
     pickup = market.Pickup.from_dict(option["pickup"])
     if (
         original.pickup is None
@@ -29,7 +32,11 @@ def revised(original, option):
     ):
         raise ValueError("The alternative must refer to the first pickup round.")
     return replace(
-        original, round_id=option["round_id"], expires_at=option["expires_at"], pickup=pickup
+        original,
+        round_id=option["round_id"],
+        expires_at=option["expires_at"],
+        pickup=pickup,
+        pool=pool,
     )
 
 

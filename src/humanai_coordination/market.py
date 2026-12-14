@@ -5,6 +5,7 @@ from hashlib import sha256
 from re import fullmatch
 from time import time
 
+from . import sharing
 from .messages import Identity, _canonical, message_id, verify_message
 from .pickup import PickupFloor, PickupPriceUnavailable, supplier_minimum
 
@@ -78,6 +79,26 @@ def _signed_pickup(data, round_id, expires_at):
     return pickup
 
 
+class NoAffordablePlan(ValueError):
+    """The signed quote leaves too little for an acceptable expense split."""
+
+
+@dataclass(frozen=True)
+class CostPool:
+    """One group expense and the largest shortfall the households plan for."""
+
+    expense_minor: int
+    shortfall_units: int
+
+    def __post_init__(self):
+        _integer(self.expense_minor, 0, _MAX_UNITS * _MAX_UNIT_MINOR, "shared expense")
+        _integer(self.shortfall_units, 0, _MAX_UNITS, "planning shortfall")
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(**_shape(data, "expense_minor", "shortfall_units"))
+
+
 @dataclass(frozen=True)
 class Round:
     round_id: str
@@ -89,6 +110,7 @@ class Round:
     buyers: tuple[str, ...]
     suppliers: tuple[str, ...]
     pickup: Pickup | None = None
+    pool: CostPool | None = None
 
     def __post_init__(self):
         for label in ("round_id", "sku", "region"):
@@ -107,12 +129,19 @@ class Round:
             if not isinstance(self.pickup, Pickup):
                 raise ValueError("Use validated pickup terms for this round.")
             self.pickup._check_round(self.round_id, self.expires_at)
+        if self.pool is not None and (
+            not isinstance(self.pool, CostPool)
+            or self.pickup is None
+            or self.pickup.handoffs != 1
+            or not self.buyers
+        ):
+            raise ValueError("Share expenses only among buyers arranging one pickup.")
 
     @classmethod
     def from_dict(cls, data):
         if not isinstance(data, dict):
             raise ValueError("Expected a round configuration object.")
-        config = {"pickup": None, **data}
+        config = {"pickup": None, "pool": None, **data}
         _shape(
             config,
             "round_id",
@@ -124,6 +153,7 @@ class Round:
             "buyers",
             "suppliers",
             "pickup",
+            "pool",
         )
         if not all(isinstance(config[k], list) for k in ("buyers", "suppliers")):
             raise ValueError("Supply lists of buyer and supplier public keys.")
@@ -131,6 +161,8 @@ class Round:
         config["suppliers"] = tuple(config["suppliers"])
         if config["pickup"] is not None:
             config["pickup"] = Pickup.from_dict(config["pickup"])
+        if config["pool"] is not None:
+            config["pool"] = CostPool.from_dict(config["pool"])
         return cls(**config)
 
     def to_dict(self):
@@ -140,6 +172,8 @@ class Round:
         config["suppliers"] = list(self.suppliers)
         if self.pickup is None:
             config.pop("pickup")
+        if self.pool is None:
+            config.pop("pool")
         return config
 
     @property
@@ -159,11 +193,13 @@ class Round:
             raise ValueError("This coordination round has expired.")
 
 
-def _agreement(round_):
+def _agreement(round_, *, supplier=False):
+    # Only the coordinator and households agree on how to divide their expenses.
     return sha256(
         _canonical(
             {
                 **round_.terms,
+                **({"pool": asdict(round_.pool)} if round_.pool and not supplier else {}),
                 "coordinator": round_.coordinator,
                 "suppliers": sorted(round_.suppliers),
             }
@@ -386,7 +422,52 @@ def _quote(round_, request_message, quote_message):
     return payload
 
 
-def _review_payload(need_message_id, buyer_need, request_message, quote_message, quote_payload):
+def _share(pool, need, unit, charge, commitment):
+    """Each buyer can verify its own conditional minimum with its signed need."""
+    _integer(charge, 0, pool.expense_minor, "expense share")
+    saving = sharing.floor_gain(need, unit, pool.shortfall_units) - charge
+    if saving < 1:
+        raise NoAffordablePlan("The expense split leaves this household without a saving.")
+    return {
+        **asdict(pool),
+        "share_minor": charge,
+        "minimum_units": need["quantity"] - pool.shortfall_units,
+        "minimum_saving_minor": saving,
+        "allocation_id": _key(commitment),
+    }
+
+
+def _distribution(round_, cohort, quote):
+    if round_.pool is None:
+        return {}
+    pool = round_.pool
+    unit = quote["payload"]["unit_minor"]
+    shares = sharing.allocate(cohort, unit, pool.expense_minor, pool.shortfall_units)
+    if shares is None:
+        raise NoAffordablePlan("No expense split keeps every household ahead at this price.")
+    # Commit to one plan without sending peers' needs, prices or charges to each buyer.
+    plan = {"quote": message_id(quote), "pool": asdict(pool), "needs": cohort, "shares": shares}
+    commitment = sha256(b"humanai-coordination/expense-split/v1\0" + _canonical(plan)).hexdigest()
+    return {
+        owner: _share(pool, need, unit, shares[owner], commitment)
+        for owner, need in cohort.items()
+    }
+
+
+def _check_distribution(round_, cohort, proposals):
+    """Reproduce the exact division before reservation and when checking a pickup."""
+    if round_.pool is None:
+        return
+    quote = next(iter(proposals.values()))["payload"]["quote"]
+    expected = _distribution(round_, cohort, quote)
+    for owner, record in expected.items():
+        if proposals[owner]["payload"].get("pool") != record:
+            raise ValueError("All households must approve the same computed expense split.")
+
+
+def _review_payload(
+    need_message_id, buyer_need, request_message, quote_message, quote_payload, *, pool=None
+):
     unit = quote_payload["unit_minor"]
     if unit > buyer_need["max_unit_minor"]:
         raise ValueError("The quote exceeds a participating buyer's approved price cap.")
@@ -399,6 +480,7 @@ def _review_payload(need_message_id, buyer_need, request_message, quote_message,
         "savings_minor": quantity * (buyer_need["reference_unit_minor"] - unit),
         "request": request_message,
         "quote": quote_message,
+        **({"pool": pool} if pool is not None else {}),
     }
 
 
@@ -423,8 +505,10 @@ def propose(round_, coordinator, needs, request_message, quotes, *, now=None):
         if unit <= cap
     ]
     if not feasible:
-        raise ValueError("No supplier quote fits every participating buyer's price cap.")
+        raise NoAffordablePlan("No supplier quote fits every participating buyer's price cap.")
     _, _, winner, terms = min(feasible, key=lambda offer: offer[:2])
+    # A higher price cannot increase any household's remaining budget.
+    split = _distribution(round_, cohort, winner)
     return [
         _sign(
             round_,
@@ -432,7 +516,12 @@ def propose(round_, coordinator, needs, request_message, quotes, *, now=None):
             (round_.coordinator,),
             "proposal",
             _review_payload(
-                message_id(message), cohort[message["sender"]], request_message, winner, terms
+                message_id(message),
+                cohort[message["sender"]],
+                request_message,
+                winner,
+                terms,
+                pool=split.get(message["sender"]),
             ),
             message["sender"],
         )
@@ -454,14 +543,34 @@ def review(round_, own_need, proposal):
         "savings_minor",
         "request",
         "quote",
+        *(("pool",) if round_.pool else ()),
     )
     signed_request, signed_quote = payload["request"], payload["quote"]
     quote_payload = _quote(round_, signed_request, signed_quote)
     if quote_payload["quantity"] < terms["quantity"]:
         raise ValueError("The supplier quotes fewer units than this buyer requested.")
-    if payload != _review_payload(
-        message_id(own_need), terms, signed_request, signed_quote, quote_payload
-    ):
+    split = None
+    if round_.pool:
+        local = _shape(
+            payload["pool"],
+            "expense_minor",
+            "shortfall_units",
+            "share_minor",
+            "minimum_units",
+            "minimum_saving_minor",
+            "allocation_id",
+        )
+        split = _share(
+            round_.pool,
+            terms,
+            quote_payload["unit_minor"],
+            local["share_minor"],
+            local["allocation_id"],
+        )
+    expected = _review_payload(
+        message_id(own_need), terms, signed_request, signed_quote, quote_payload, pool=split
+    )
+    if _canonical(payload) != _canonical(expected):
         raise ValueError("The proposal does not reflect this buyer's need and supplier quote.")
     return {
         "proposal_id": message_id(proposal),
@@ -470,15 +579,36 @@ def review(round_, own_need, proposal):
         "unit_minor": payload["unit_minor"],
         "total_minor": payload["total_minor"],
         "savings_minor": payload["savings_minor"],
+        **({"pool": split} if split else {}),
         **round_.terms,
     }
 
 
-def approve(round_, owner, own_need, proposal, *, confirm, now=None):
+def approve(
+    round_,
+    owner,
+    own_need,
+    proposal,
+    *,
+    confirm,
+    now=None,
+    extra_pickup_minor=0,
+    minimum_gain_minor=1,
+):
+    """Recheck the owner's private costs locally before signing the reviewed proposal."""
     round_.require_open(now)
     detail = review(round_, own_need, proposal)
     if owner.public_key != own_need["sender"] or confirm != detail["proposal_id"]:
         raise ValueError("Approve the exact reviewed proposal with this buyer's identity.")
+    _integer(extra_pickup_minor, 0, _MAX_UNIT_MINOR * _MAX_UNITS, "private pickup expense")
+    _integer(minimum_gain_minor, 1, _MAX_UNIT_MINOR * _MAX_UNITS, "minimum gain")
+    if extra_pickup_minor and round_.pickup is None:
+        raise ValueError("Private pickup expenses require a pickup round.")
+    available = detail["pool"]["minimum_saving_minor"] if round_.pool else detail["savings_minor"]
+    if available - extra_pickup_minor < minimum_gain_minor:
+        raise NoAffordablePlan(
+            "The proposed saving after private expenses is below your minimum."
+        )
     return _sign(
         round_, owner, round_.buyers, "approval", {"proposal_id": confirm}, round_.coordinator
     )
@@ -502,6 +632,12 @@ def withdraw(round_, owner, own_need, *, now=None):
 def finalize(round_, coordinator, needs, proposals, decisions, *, now=None):
     """Attest that every buyer accepted the same aggregate quote."""
     round_.require_open(now)
+    supplier, payload = _accepted(round_, needs, proposals, decisions)
+    return _sign(round_, coordinator, (round_.coordinator,), "reservation", payload, supplier)
+
+
+def _accepted(round_, needs, proposals, decisions):
+    """Derive the single approvable reservation from all signed decisions."""
     messages = list(needs)
     buyers = _needs(round_, messages)
     by_sender = {}
@@ -542,6 +678,7 @@ def finalize(round_, coordinator, needs, proposals, decisions, *, now=None):
         raise ValueError("All buyers must approve the same supplier quote.")
     if _request(round_, content["request"]) != _aggregate(round_, buyers):
         raise ValueError("The approvals do not match the requested group quantity.")
+    _check_distribution(round_, buyers, by_sender)
     request_id, quote_id = agreements.pop()
     supplier = content["quote"]["sender"]
     payload = {
@@ -550,4 +687,4 @@ def finalize(round_, coordinator, needs, proposals, decisions, *, now=None):
         "quote_id": quote_id,
         "unit_minor": content["unit_minor"],
     }
-    return _sign(round_, coordinator, (round_.coordinator,), "reservation", payload, supplier)
+    return supplier, payload

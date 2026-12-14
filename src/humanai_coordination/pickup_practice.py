@@ -30,7 +30,7 @@ class PracticeOwner(_Owner):
 
 
 class PickupPractice:
-    def __init__(self, folder):
+    def __init__(self, folder, *, pool=False):
         self.folder = folder
         self.owner = Identity.generate()
         self.peers = [Identity.generate(), Identity.generate()]
@@ -52,6 +52,7 @@ class PickupPractice:
         self.child = replace(
             self.group,
             round_id="practice-shared",
+            pool=market.CostPool(90, 6) if pool else None,
             pickup=replace(self.group.pickup, handoffs=1, previous_round_id=self.group.round_id),
         )
         self.supply = market.Supply(
@@ -62,7 +63,7 @@ class PickupPractice:
             19,
             4,
             ((12, 29), (60, 25)),
-            PickupFloor(390, 110),
+            PickupFloor(390, 110, shortfall_units=6 if pool else 0),
         )
         for key in (self.hub, self.supplier):
             certificate(folder / key.public_key, "127.0.0.1")
@@ -90,21 +91,22 @@ class PickupPractice:
         shared = owner.round.round_id == self.child.round_id
         for peer, units, limit in zip(self.peers, (18, 30), (28, 27), strict=True):
             role = replace(self.child if shared else self.group, buyers=(peer.public_key,))
-            cap = buyer_limit(units, 29, limit, 30 if shared else 0)
+            # The pool assigns the common cost during proposal review.
+            cap = buyer_limit(units, 29, limit, 30 if shared and not role.pool else 0)
             need = market.need(
                 role, peer, quantity=units, reference_unit_minor=29, max_unit_minor=cap
             )
             yield role, peer, need
 
     async def exchange(self, owner, need, action, confirm):
-        option = describe(self.child)
         seller = Supplier(
             replace(self.group, buyers=()), self.supplier, self.supply, self.folder / "stock.db"
         )
         async with AsyncExitStack() as stack:
 
             async def start(agent, peers):
-                handler, alternate = paired(agent, option)
+                option = replace(self.child, pool=None) if agent is seller else self.child
+                handler, alternate = paired(agent, describe(option))
                 return await stack.enter_async_context(
                     listen(
                         agent.round,
@@ -127,9 +129,7 @@ class PickupPractice:
             if action == "join":
                 for role, peer, request in self._peers(owner):
                     await buyer.contact(role, peer, endpoint, request, "join")
-            outcome, proof = await buyer.contact(
-                owner.round, owner.identity, endpoint, need, action, confirm=confirm
-            )
+            outcome, proof = await owner.exchange(endpoint, need, action, confirm)
             if outcome["phase"] == "review" and action == "join":
                 for role, peer, request in self._peers(owner):
                     review, _ = await buyer.contact(role, peer, endpoint, request, "status")
@@ -149,10 +149,19 @@ class PickupPractice:
             if outcome["phase"] == "reserved":
                 margin = seller.report()["pricing"]["estimated_booked_margin_minor"]
                 change = margin - owner.round.pickup.handoffs * 110 - 390
-                outcome["simulation"] = (
-                    f"The supplier reserved {booked} units. Estimated gain after "
-                    f"handling compared with three individual sales is {change}p."
-                )
+                if pool := owner.round.pool:
+                    unit_margin = outcome["terms"]["unit_minor"] - self.supply.unit_cost_minor
+                    minimum = change - pool.shortfall_units * unit_margin
+                    outcome["simulation"] = (
+                        f"The supplier reserved {booked} units. Estimated gain after handling "
+                        f"is {change}p at full collection or {minimum}p if "
+                        f"{pool.shortfall_units} units remain."
+                    )
+                else:
+                    outcome["simulation"] = (
+                        f"The supplier reserved {booked} units. Estimated gain after "
+                        f"handling compared with three individual sales is {change}p."
+                    )
             elif outcome["phase"] == "review":
                 outcome["simulation"] = "The other households approved. You can still withdraw."
             elif "alternative" in outcome:
@@ -165,8 +174,8 @@ class PickupPractice:
 
 
 @contextmanager
-def practice_owner(folder, encrypted=False):
-    session = PickupPractice(folder)
+def practice_owner(folder, encrypted=False, *, pool=False):
+    session = PickupPractice(folder, pool=pool)
     today = datetime.now(UTC).date()
     counts = tuple(
         household.StockCount(today - timedelta(days=d), 12 + 4 * d, 0) for d in (9, 6, 3, 0)
