@@ -1,0 +1,91 @@
+{
+  "synthetic": true,
+  "currency": "GBP",
+  "shared_pickup": [
+    {
+      "round": "pickup-separate",
+      "handoffs": 3,
+      "reserved_units": 0,
+      "quoted_unit_minor": 30,
+      "phase": "no_deal"
+    },
+    {
+      "round": "pickup-single",
+      "handoffs": 1,
+      "reserved_units": 72,
+      "quoted_unit_minor": 26,
+      "phase": "reserved",
+      "receipts_verified": 3,
+      "household_net_gains_minor": [
+        42,
+        24,
+        60
+      ],
+      "supplier_net_gain_minor": 4
+    }
+  ],
+  "one_household_breaks_even": [
+    {
+      "round": "pickup-separate",
+      "handoffs": 3,
+      "reserved_units": 0,
+      "quoted_unit_minor": 30,
+      "phase": "no_deal"
+    },
+    {
+      "round": "pickup-single",
+      "handoffs": 1,
+      "reserved_units": 0,
+      "quoted_unit_minor": 26,
+      "phase": "no_deal"
+    }
+  ],
+  "no_permission_to_retry": [
+    {
+      "round": "pickup-separate",
+      "handoffs": 3,
+      "reserved_units": 0,
+      "quoted_unit_minor": 30,
+      "phase": "no_deal"
+    }
+  ],
+  "supplier_requires_50p": [
+    {
+      "round": "pickup-separate",
+      "handoffs": 3,
+      "reserved_units": 0,
+      "quoted_unit_minor": 30,
+      "phase": "no_deal"
+    },
+    {
+      "round": "pickup-single",
+      "handoffs": 1,
+      "reserved_units": 72,
+      "quoted_unit_minor": 27,
+      "phase": "reserved",
+      "receipts_verified": 3,
+      "household_net_gains_minor": [
+        18,
+        6,
+        30
+      ],
+      "supplier_net_gain_minor": 76
+    }
+  ],
+  "supplier_requires_77p": [
+    {
+      "round": "pickup-separate",
+      "handoffs": 3,
+      "reserved_units": 0,
+      "quoted_unit_minor": 31,
+      "phase": "no_deal"
+    },
+    {
+      "round": "pickup-single",
+      "handoffs": 1,
+      "reserved_units": 0,
+      "quoted_unit_minor": 28,
+      "phase": "no_deal"
+    }
+  ]
+}

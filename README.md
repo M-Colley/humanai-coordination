@@ -47,6 +47,14 @@ The owners' estimates imply a £5.16 saving. The same suppliers can fill the thr
 uv run --locked python scripts/evaluate_welfare.py --check
 ```
 
+## Negotiate a different pickup arrangement
+
+When three separate handoffs cost too much, the agents can try one shared pickup if each simulated household opts in. Each agent calculates its own acceptable price from a direct purchase alternative. A new signed round tests the revised offer. [Reproduce the counteroffer and see when it fails](docs/counteroffer.md).
+
+```sh
+uv run --locked python scripts/verify_counteroffer.py --check
+```
+
 ## Set up a round
 
 Generate a separate identity for each role you control. Exchange each public key through an authenticated channel. Keep the private key file in the owner's local private storage. A command can sign only for a key assigned to its role.
