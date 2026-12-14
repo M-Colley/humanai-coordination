@@ -2,6 +2,14 @@
 
 The owner console displays the local forecast, the information each party receives, the buyer's verified offer, and any signed reservation receipt. A buyer can join the round, refresh progress, approve the exact displayed offer, or withdraw a need while the round permits it. The console uses the same signed buyer protocol as the command line. [Local forecasts](household.md)
 
+## Consider another pickup
+
+For a round with [agreed pickup terms](pickup.md), check the site, UTC window and number of handoffs. Enter additional travel and redistribution costs and a minimum net gain for the entire order. The console recalculates the maximum unit price before you join. Edited costs invalidate the prior preview. A new offer that meets the price limit can still fall short if your travel costs change. During offer review the console checks the new net saving before enabling approval. Changing a local estimate leaves previous messages and decisions intact.
+
+Choose **Review other pickup** after an eligible failed round. The window saves the revised agreement locally. It requires a separate cost estimate and forecast. **Decline new round** sends a signed refusal before you join. This ends the revised round for the group. **Join using reviewed need** sends a new request. Withdraw an existing need with **Withdraw my need**.
+
+To recover a revised need originally created with `--need need.json`, use `--round need.json.pickup-round.json --need need.json.pickup`. Enter your costs again to recalculate savings. Use the same route and identity key. You can also [open selected encrypted stock notes](twin.md#open-the-owner-window-with-a-vault).
+
 ## Open the console
 
 Use a Python installation with Tk support. Start the coordinator and the selected suppliers before joining. Use the buyer's own round configuration and signing key, the route to the coordinator, and a dated inventory file. Choose a new path for the signed need.

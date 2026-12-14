@@ -200,6 +200,45 @@ def test_unconfirmed_send_keeps_signed_file_and_reopen_allows_verified_withdrawa
     assert reopened_app.buttons["approve"].instate(["disabled"])
 
 
+def test_close_pending_window_releases_timer_and_cost_traces_on_tk_thread(
+    display, owner_setup, monkeypatch
+):
+    import tkinter as tk
+
+    owner, *_ = owner_setup
+    expires = owner.round.expires_at
+    owner = replace(
+        owner,
+        round=replace(owner.round, pickup=market.Pickup("square", expires, expires + 3600, 1)),
+        forecast_options={**owner.forecast_options, "extra_pickup_minor": 0},
+    )
+    started = threading.Event()
+    release = threading.Event()
+
+    def delayed(_):
+        started.set()
+        release.wait(4)
+        return {"reason": "Done"}
+
+    monkeypatch.setattr(_Owner, "preview_need", delayed)
+    window = tk.Toplevel(display)
+    app = OwnerConsole(window, owner)
+    display.update()
+    assert started.wait(2)
+    pending = app._timer
+    variable = app.extra
+    assert variable.trace_info()
+    try:
+        window.destroy()
+        assert pending not in display.tk.call("after", "info")
+        assert not variable.trace_info()
+        assert app.status is None and app.headline is None
+    finally:
+        release.set()
+    assert app._results.get(timeout=2)[0] == "preview"
+    display.update()
+
+
 def test_changed_inventory_requires_another_review_before_sign_or_send(
     display, owner_setup, monkeypatch
 ):

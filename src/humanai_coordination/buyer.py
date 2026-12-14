@@ -1,7 +1,7 @@
 """Local checks for the buyer. Only forward a need or a specific signed decision."""
 
 from . import ledger, market
-from .market import _need, _read, _shape
+from .market import _agreement, _need, _read, _shape
 from .messages import message_id
 from .transport import exchange
 
@@ -36,8 +36,16 @@ def inspect_update(round_, need, update):
     ):
         raise ValueError("Unknown round outcome.")
     extra = ("reservation", "receipt") if phase == "reserved" else ()
-    _shape(result, "phase", "proposal", "approval", *extra)
     report = {"phase": phase, "approved": False}
+    if phase == "no_deal" and "alternative" in result:
+        from .alternatives import revised
+
+        if result.get("approval") is not None or result.get("proposal") is not None:
+            raise ValueError("A closed pickup cannot also have an open proposal.")
+        option = revised(round_, result["alternative"])
+        report["alternative"] = option.to_dict()
+        extra = ("alternative",)
+    _shape(result, "phase", "proposal", "approval", *extra)
     proposal = result["proposal"]
     if proposal is not None:
         report["terms"] = market.review(round_, need, proposal)
@@ -64,9 +72,27 @@ def inspect_update(round_, need, update):
 
 async def contact(round_, owner, endpoint, need, command, *, confirm=None):
     """Return a private summary and the signed evidence for this interaction."""
-    _need(_read(round_, need, "need", (owner.public_key,), round_.coordinator))
     if owner.public_key not in round_.buyers:
         raise ValueError("Use the buyer's own round and key.")
+    if command == "decline-pickup":
+        if (
+            need is not None
+            or round_.pickup is None
+            or round_.pickup.previous_round_id is None
+            or confirm != round_.round_id
+        ):
+            raise ValueError("Confirm the exact alternative round before joining.")
+        notice = owner.sign(
+            "decline-pickup",
+            round_.round_id,
+            {"agreement": _agreement(round_)},
+            round_.coordinator,
+        )
+        update = await exchange(round_, owner, round_.coordinator, endpoint, {"decline": notice})
+        if update["payload"]["result"] != {"declined": message_id(notice)}:
+            raise ValueError("The coordinator did not acknowledge the pickup refusal.")
+        return {"phase": "opted_out", "decline_id": message_id(notice)}, update
+    _need(_read(round_, need, "need", (owner.public_key,), round_.coordinator))
     if command == "join":
         round_.require_open()
         message = need

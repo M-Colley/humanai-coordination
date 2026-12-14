@@ -13,12 +13,14 @@ from pathlib import Path
 from . import market
 from .cli import _configuration, _require_new, _write_message
 from .messages import Identity
+from .pickup import buyer_limit
 
 _MIN_INTERVALS = 3
 _MIN_OBSERVED_DAYS = 7
 _MAX_TALLY_AGE_DAYS = 2
 _MAX_TALLIES = 365
 _MAX_STOCK = 1_000_000
+_SECONDS_PER_DAY = 86_400
 
 
 def _day(value):
@@ -119,6 +121,64 @@ def _preview_digest(round_, inventory, report):
     ).hexdigest()
 
 
+def _pickup_policy(round_, owner_limit, extra_pickup_minor, minimum_gain_minor):
+    if type(minimum_gain_minor) is not int or minimum_gain_minor <= 0:
+        raise ValueError("Enter a positive minimum net gain in minor currency units.")
+    if round_.pickup is None:
+        if extra_pickup_minor is not None or minimum_gain_minor != 1:
+            raise ValueError(
+                "Use a round with agreed pickup terms to enter private pickup costs."
+            )
+        return {}
+    if type(extra_pickup_minor) is not int or extra_pickup_minor < 0:
+        raise ValueError(
+            "Enter the additional pickup cost in minor currency units, including zero."
+        )
+    return {
+        "pickup": round_.terms["pickup"],
+        "owner_limit_minor": owner_limit,
+        "max_unit_minor": None,
+        "extra_pickup_minor": extra_pickup_minor,
+        "minimum_gain_minor": minimum_gain_minor,
+        "minimum_net_saving_minor": None,
+    }
+
+
+def _pickup_limit(round_, report, latest, high_rate):
+    adjusted = buyer_limit(
+        report["quantity"],
+        report["reference_unit_minor"],
+        report["owner_limit_minor"],
+        report["extra_pickup_minor"],
+        report["minimum_gain_minor"],
+    )
+    if adjusted is not None:
+        report.update(
+            max_unit_minor=adjusted,
+            minimum_net_saving_minor=(
+                report["quantity"] * (report["reference_unit_minor"] - adjusted)
+                - report["extra_pickup_minor"]
+            ),
+        )
+    # The dated tally may have been taken at any time that day. Use the
+    # earliest instant, count partial days in full, and use the fastest interval.
+    midnight = int(datetime.combine(latest.date, datetime.min.time(), tzinfo=UTC).timestamp())
+    elapsed = max(0, round_.pickup.ends_at - midnight)
+    days = ceil(Fraction(elapsed, _SECONDS_PER_DAY))
+    remaining = latest.on_hand - ceil(high_rate * days)
+    report.update(days_from_tally_to_pickup_end=days, estimated_stock_at_pickup_end=remaining)
+    if remaining <= 0:
+        report.update(
+            status="delayed",
+            reason="At the fastest observed use, stock may run out before the pickup window ends.",
+        )
+    elif adjusted is None:
+        report.update(
+            status="unaffordable",
+            reason="No positive price meets the required gain after pickup.",
+        )
+
+
 def preview_need(
     round_,
     buyer,
@@ -128,6 +188,8 @@ def preview_need(
     pack_size,
     reference_unit_minor,
     max_unit_minor,
+    extra_pickup_minor=None,
+    minimum_gain_minor=1,
     as_of=None,
     now=None,
 ):
@@ -146,6 +208,7 @@ def preview_need(
             "max_unit_minor": max_unit_minor,
         }
     )
+    pickup = _pickup_policy(round_, max_unit_minor, extra_pickup_minor, minimum_gain_minor)
     today = _today(now)
     day = _day(as_of) if as_of is not None else today
     latest = inventory.counts[-1]
@@ -168,6 +231,7 @@ def preview_need(
         "pack_size": pack_size,
         "reference_unit_minor": reference_unit_minor,
         "max_unit_minor": max_unit_minor,
+        **pickup,
         "usable_intervals": len(intervals),
         "excluded_zero_stock_intervals": excluded,
         "observed_days": days,
@@ -218,7 +282,10 @@ def preview_need(
             "reason": "The observed usage range gives materially different or unsupported purchases.",
         }
     report.update(status="ready", reason="The observed usage range supports a pack-sized need.")
-    report["preview_id"] = _preview_digest(round_, inventory, report)
+    if pickup:
+        _pickup_limit(round_, report, latest, high_rate)
+    if report["status"] == "ready":
+        report["preview_id"] = _preview_digest(round_, inventory, report)
     return report
 
 
@@ -232,6 +299,8 @@ def approve_need(
     pack_size,
     reference_unit_minor,
     max_unit_minor,
+    extra_pickup_minor=None,
+    minimum_gain_minor=1,
     as_of=None,
     now=None,
 ):
@@ -246,6 +315,8 @@ def approve_need(
         pack_size=pack_size,
         reference_unit_minor=reference_unit_minor,
         max_unit_minor=max_unit_minor,
+        extra_pickup_minor=extra_pickup_minor,
+        minimum_gain_minor=minimum_gain_minor,
         as_of=as_of,
         now=now,
     )
@@ -258,7 +329,7 @@ def approve_need(
         owner,
         quantity=preview["quantity"],
         reference_unit_minor=reference_unit_minor,
-        max_unit_minor=max_unit_minor,
+        max_unit_minor=preview["max_unit_minor"],
         now=now,
     )
 
@@ -278,13 +349,29 @@ def main(argv=None):
         command.add_argument("--inventory", type=Path, required=True)
         for name in ("target-days", "pack-size", "reference-unit-minor", "max-unit-minor"):
             command.add_argument(f"--{name}", type=int, required=True)
+        command.add_argument(
+            "--extra-pickup-minor", type=int, help="private additional cost for the agreed pickup"
+        )
+        command.add_argument(
+            "--minimum-gain-minor",
+            type=int,
+            default=1,
+            help="required net gain after pickup costs",
+        )
     args = parser.parse_args(argv)
     try:
         round_ = market.Round.from_dict(_configuration(args.round))
         inventory = Inventory.from_dict(_configuration(args.inventory))
         options = {
             name: getattr(args, name)
-            for name in ("target_days", "pack_size", "reference_unit_minor", "max_unit_minor")
+            for name in (
+                "target_days",
+                "pack_size",
+                "reference_unit_minor",
+                "max_unit_minor",
+                "extra_pickup_minor",
+                "minimum_gain_minor",
+            )
         }
         if args.command == "preview":
             buyer = args.buyer

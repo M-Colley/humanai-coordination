@@ -30,6 +30,7 @@ class _Booking:
     quote_id: str
     quantity: int
     unit_minor: int
+    pickup: market.Pickup | None = None
 
 
 class Unavailable(ValueError):
@@ -111,8 +112,10 @@ def _booking(supplier_id, row):
         or receipt["recipient"] in (None, supplier_id)
     ):
         raise ValueError("A stored receipt does not match its booking.")
-    payload = _shape(
-        receipt["payload"],
+    payload = receipt["payload"]
+    pickup_fields = ("pickup",) if "pickup" in payload else ()
+    _shape(
+        payload,
         "reservation_id",
         "request_id",
         "quote_id",
@@ -122,6 +125,7 @@ def _booking(supplier_id, row):
         "quantity",
         "unit_minor",
         "expires_at",
+        *pickup_fields,
     )
     expected = reservation_id, sku, region, currency, quantity
     actual = tuple(
@@ -137,8 +141,18 @@ def _booking(supplier_id, row):
     _integer(payload["quantity"], 2, _MAX_UNITS, "booked quantity")
     _integer(payload["expires_at"], 1, 2**53 - 1, "booked round deadline")
     _integer(payload["unit_minor"], 1, _MAX_UNIT_MINOR, "booked unit price")
+    pickup = (
+        market._signed_pickup(payload["pickup"], round_id, payload["expires_at"])
+        if pickup_fields
+        else None
+    )
     return _Booking(
-        round_id, payload["request_id"], payload["quote_id"], quantity, payload["unit_minor"]
+        round_id,
+        payload["request_id"],
+        payload["quote_id"],
+        quantity,
+        payload["unit_minor"],
+        pickup,
     )
 
 

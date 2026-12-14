@@ -1,15 +1,19 @@
 """Pool a common need, compare offers, and verify all owner approvals."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from hashlib import sha256
 from re import fullmatch
 from time import time
 
-from .messages import Identity, message_id, verify_message
+from .messages import Identity, _canonical, message_id, verify_message
+from .pickup import PickupFloor, PickupPriceUnavailable, supplier_minimum
 
 _SLUG = r"[a-z0-9][a-z0-9._-]{0,63}"
 _PUBLIC_KEY = r"[0-9a-f]{64}"
 _MAX_UNITS = 10_000
 _MAX_UNIT_MINOR = 10_000_000
+_MAX_PICKUP_TIME = 32_535_215_999  # Last UTC second supported by datetime on Windows.
+_TERM_MESSAGES = {"request", "quote", "reservation", "receipt"}
 
 
 def _integer(value, low, high, label):
@@ -37,6 +41,44 @@ def _key(value):
 
 
 @dataclass(frozen=True)
+class Pickup:
+    site: str
+    starts_at: int
+    ends_at: int
+    handoffs: int
+    previous_round_id: str | None = None
+
+    def __post_init__(self):
+        _slug(self.site, "pickup site")
+        _integer(self.starts_at, 1, _MAX_PICKUP_TIME - 1, "pickup start time")
+        _integer(self.ends_at, self.starts_at + 1, _MAX_PICKUP_TIME, "pickup end time")
+        _integer(self.handoffs, 1, 100, "number of pickup handoffs")
+        if self.previous_round_id is not None:
+            _slug(self.previous_round_id, "previous round ID")
+
+    @classmethod
+    def from_dict(cls, data):
+        if not isinstance(data, dict):
+            raise ValueError("Expected pickup terms with a site, time window and handoffs.")
+        fields = {"previous_round_id": None, **data}
+        _shape(fields, "site", "starts_at", "ends_at", "handoffs", "previous_round_id")
+        return cls(**fields)
+
+    def _check_round(self, round_id, expires_at):
+        if self.starts_at < expires_at:
+            raise ValueError("Pickup must start at or after the round deadline.")
+        if self.previous_round_id == round_id:
+            raise ValueError("The previous round must have a different ID.")
+
+
+def _signed_pickup(data, round_id, expires_at):
+    pickup = Pickup.from_dict(data)
+    _shape(data, "site", "starts_at", "ends_at", "handoffs", "previous_round_id")
+    pickup._check_round(round_id, expires_at)
+    return pickup
+
+
+@dataclass(frozen=True)
 class Round:
     round_id: str
     sku: str
@@ -46,6 +88,7 @@ class Round:
     coordinator: str
     buyers: tuple[str, ...]
     suppliers: tuple[str, ...]
+    pickup: Pickup | None = None
 
     def __post_init__(self):
         for label in ("round_id", "sku", "region"):
@@ -60,11 +103,18 @@ class Round:
         peers = (_key(self.coordinator), *map(_key, self.buyers), *map(_key, self.suppliers))
         if len(set(peers)) != len(peers):
             raise ValueError("Each participant and role needs a distinct key.")
+        if self.pickup is not None:
+            if not isinstance(self.pickup, Pickup):
+                raise ValueError("Use validated pickup terms for this round.")
+            self.pickup._check_round(self.round_id, self.expires_at)
 
     @classmethod
     def from_dict(cls, data):
+        if not isinstance(data, dict):
+            raise ValueError("Expected a round configuration object.")
+        config = {"pickup": None, **data}
         _shape(
-            data,
+            config,
             "round_id",
             "sku",
             "region",
@@ -73,25 +123,52 @@ class Round:
             "coordinator",
             "buyers",
             "suppliers",
+            "pickup",
         )
-        if not all(isinstance(data[k], list) for k in ("buyers", "suppliers")):
+        if not all(isinstance(config[k], list) for k in ("buyers", "suppliers")):
             raise ValueError("Supply lists of buyer and supplier public keys.")
-        return cls(
-            **{**data, "buyers": tuple(data["buyers"]), "suppliers": tuple(data["suppliers"])}
-        )
+        config["buyers"] = tuple(config["buyers"])
+        config["suppliers"] = tuple(config["suppliers"])
+        if config["pickup"] is not None:
+            config["pickup"] = Pickup.from_dict(config["pickup"])
+        return cls(**config)
+
+    def to_dict(self):
+        """Return JSON-ready round configuration, including pickup terms when present."""
+        config = asdict(self)
+        config["buyers"] = list(self.buyers)
+        config["suppliers"] = list(self.suppliers)
+        if self.pickup is None:
+            config.pop("pickup")
+        return config
 
     @property
     def terms(self):
-        return {
+        terms = {
             "sku": self.sku,
             "region": self.region,
             "currency": self.currency,
             "expires_at": self.expires_at,
         }
+        if self.pickup is not None:
+            terms["pickup"] = asdict(self.pickup)
+        return terms
 
     def require_open(self, now=None):
         if (time() if now is None else now) >= self.expires_at:
             raise ValueError("This coordination round has expired.")
+
+
+def _agreement(round_):
+    return sha256(
+        _canonical(
+            {
+                **round_.terms,
+                "coordinator": round_.coordinator,
+                "suppliers": sorted(round_.suppliers),
+            }
+        )
+    ).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -103,11 +180,11 @@ class Supply:
     unit_cost_minor: int
     minimum_margin_minor: int
     tiers: tuple[tuple[int, int], ...]
+    pickup_floor: PickupFloor | None = None
 
     @classmethod
     def from_dict(cls, data):
-        _shape(
-            data,
+        keys = (
             "sku",
             "region",
             "currency",
@@ -116,6 +193,9 @@ class Supply:
             "minimum_margin_minor",
             "tiers",
         )
+        if isinstance(data, dict) and "pickup_floor" in data:
+            keys += ("pickup_floor",)
+        _shape(data, *keys)
         rows = data["tiers"]
         if not isinstance(rows, list) or not 1 <= len(rows) <= 20:
             raise ValueError("Supply one to 20 volume price tiers.")
@@ -123,7 +203,14 @@ class Supply:
         for row in rows:
             _shape(row, "minimum_quantity", "unit_minor")
             tiers.append((row["minimum_quantity"], row["unit_minor"]))
-        return cls(**{**data, "tiers": tuple(tiers)})
+        floor = data.get("pickup_floor")
+        return cls(
+            **{
+                **data,
+                "tiers": tuple(tiers),
+                "pickup_floor": None if floor is None else PickupFloor.from_dict(floor),
+            }
+        )
 
     def __post_init__(self):
         _slug(self.sku, "supplier item")
@@ -133,6 +220,8 @@ class Supply:
         _integer(self.stock, 1, _MAX_UNITS, "stock")
         _integer(self.unit_cost_minor, 0, _MAX_UNIT_MINOR, "unit cost")
         _integer(self.minimum_margin_minor, 1, _MAX_UNIT_MINOR, "minimum unit margin")
+        if self.pickup_floor is not None and not isinstance(self.pickup_floor, PickupFloor):
+            raise ValueError("Use a supplier pickup floor policy.")
         if not 1 <= len(self.tiers) <= 20:
             raise ValueError("Supply one to 20 volume price tiers.")
         previous_quantity = 0
@@ -152,7 +241,29 @@ class Supply:
             raise ValueError("The supplier policy covers a different item, region, or currency.")
         if not self.tiers[0][0] <= units <= self.stock:
             raise ValueError("The requested quantity is outside the supplier's offer.")
-        return next(price for minimum, price in reversed(self.tiers) if units >= minimum)
+        price = next(price for minimum, price in reversed(self.tiers) if units >= minimum)
+        return max(price, self._pickup_minimum(round_, units))
+
+    def _pickup_minimum(self, round_, units):
+        floor = self.pickup_floor
+        if floor is None:
+            return 0
+        if round_.pickup is None:
+            raise PickupPriceUnavailable(
+                "The supplier pickup floor requires agreed pickup terms."
+            )
+        minimum = supplier_minimum(
+            units,
+            self.unit_cost_minor,
+            self.minimum_margin_minor,
+            floor.outside_surplus_minor,
+            round_.pickup.handoffs,
+            floor.handling_minor,
+            floor.minimum_gain_minor,
+        )
+        if minimum > _MAX_UNIT_MINOR:
+            raise PickupPriceUnavailable("The pickup floor exceeds the supported unit price.")
+        return minimum
 
 
 def _read(round_, message, kind, senders, recipient):
@@ -164,12 +275,32 @@ def _read(round_, message, kind, senders, recipient):
         or envelope["round_id"] != round_.round_id
     ):
         raise ValueError(f"Expected an authorized {kind} for this round and recipient.")
-    return envelope["payload"]
+    payload = envelope["payload"]
+    if kind == "need":
+        if round_.pickup is None:
+            if "agreement" in payload:
+                raise ValueError("This need belongs to a pickup agreement.")
+        elif payload.pop("agreement", None) != _agreement(round_):
+            raise ValueError(
+                "This need does not match the agreed pickup terms and supplier roster."
+            )
+    if kind in _TERM_MESSAGES:
+        deadline = _integer(payload.get("expires_at"), 1, 2**53 - 1, "signed round deadline")
+        pickup = (
+            _signed_pickup(payload["pickup"], round_.round_id, deadline)
+            if "pickup" in payload
+            else None
+        )
+        if pickup != round_.pickup:
+            raise ValueError("The signed pickup terms differ from the agreed round.")
+    return payload
 
 
 def _sign(round_, owner: Identity, peers, kind, payload, recipient=None):
     if owner.public_key not in peers:
         raise ValueError(f"This identity cannot sign a {kind} for this round.")
+    if kind == "need" and round_.pickup is not None:
+        payload = {**payload, "agreement": _agreement(round_)}
     return owner.sign(kind, round_.round_id, payload, recipient=recipient)
 
 

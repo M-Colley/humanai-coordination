@@ -2,6 +2,8 @@
 
 The household agent estimates depletion from local counts. It sends one signed quantity and two prices after owner review. The coordinator requests offers for the pooled quantity from every configured supplier. Each household receives its own offer and can approve or withdraw. The winning supplier records a stock reservation. A purchase, payment or delivery requires a separate arrangement.
 
+For a second offer with a different collection arrangement, use the [signed pickup workflow](pickup.md). It binds the site, time window, handoffs and supplier roster to each new household request.
+
 ## Try the decision first
 
 Use `uv run --locked humanai-practice` with Python and Tk. The window controls one household in an invented group. Two scripted households join over local connections. Two supplier agents quote from different volume schedules. All identities, ports and ledgers are temporary. Close and reopen the practice window to try the other decision.
@@ -77,6 +79,10 @@ Every owner action or status check advances outstanding work. The coordinator wa
 A reservation becomes final for the coordinator when it has recorded every signed approval and durably saved the exact outbound request. The `reserving` phase means the supplier outcome remains uncertain. Restart with the same files and refresh status. Repeating the same request recovers the supplier receipt even after expiry if it already booked. If stock changed before booking, a supplier can decline. Only `reserved` confirms a verified supplier receipt. A refresh also retries outstanding inquiry closures. Offline suppliers can retain apparent open demand until closure or expiry. Stop the services with Ctrl+C.
 
 Use `--proof` with a fresh file path to retain the signed reply. The buyer verifies the original request, supplier quote, owner approval and receipt for a reservation. Researchers can verify the saved result again with `buyer.inspect_update(round_, signed_need, signed_reply)`. A saved reply describes the state at that exchange. Request fresh status to establish current state.
+
+## Upgrade for pickup rounds
+
+Use version 0.3.0 or newer on all roles before adding pickup terms. Legacy rounds keep the original journal identity, agreement digest and message layout. Older readers cannot load pickup agreements or their receipts. Keep separate backups of databases and signed records. Stop the services before taking a file copy. If another process uses the same ledger, upgrade it together with the supplier.
 
 ## Upgrade supplier agents to 0.2.1
 

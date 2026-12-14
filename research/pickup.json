@@ -1,0 +1,23 @@
+{
+  "protocol": "live-pickup-coordination-v1",
+  "synthetic": true,
+  "inventory_source": "encrypted_twin_vault",
+  "currency": "GBP",
+  "original_outcome": "no_deal",
+  "original_handoffs": 3,
+  "original_closed_units": 72,
+  "shared_outcome": "reserved",
+  "shared_handoffs": 1,
+  "booked_handoffs": 1,
+  "open_handoffs": 0,
+  "reserved_units": 72,
+  "all_in_unit_minor": 26,
+  "household_net_benefit_minor": [
+    42,
+    24,
+    60
+  ],
+  "total_household_net_benefit_minor": 126,
+  "supplier_net_benefit_minor": 4,
+  "verified_receipts": 1
+}

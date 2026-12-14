@@ -10,6 +10,7 @@ from pathlib import Path
 from websockets.exceptions import WebSocketException
 
 from .agents import Coordinator, Supplier
+from .alternatives import paired
 from .buyer import contact
 from .cli import _configuration, _message, _require_new, _write_message
 from .market import Round, Supply, _shape
@@ -23,11 +24,23 @@ def _parser():
     cert = commands.add_parser("cert", help="issue a 90-day server certificate for one hostname")
     cert.add_argument("directory", type=Path)
     cert.add_argument("--host", default="127.0.0.1")
-    for name in ("supplier", "coordinator", "plan", "join", "status", "approve", "withdraw"):
+    for name in (
+        "supplier",
+        "coordinator",
+        "plan",
+        "join",
+        "status",
+        "approve",
+        "withdraw",
+        "decline-pickup",
+    ):
         cmd = commands.add_parser(name)
         files = ["round", "key"]
         if name in ("supplier", "coordinator"):
             files.append("tls")
+            cmd.add_argument(
+                "--alternative", type=Path, help="optional shared pickup terms after no deal"
+            )
             cmd.add_argument("--bind", default="127.0.0.1")
             cmd.add_argument("--port", type=int, default=0)
         if name in ("supplier", "plan"):
@@ -35,8 +48,20 @@ def _parser():
         elif name == "coordinator":
             files.extend(["routes", "journal"])
         else:
-            files.extend(["need", "route"])
+            files.append("route")
+            if name == "decline-pickup":
+                cmd.add_argument(
+                    "--confirm", required=True, help="the exact alternative round ID"
+                )
+            else:
+                files.append("need")
             cmd.add_argument("--proof", type=Path, help="save the signed reply to a new file")
+            if name == "status":
+                cmd.add_argument(
+                    "--save-alternative",
+                    type=Path,
+                    help="save verified alternative as a new local buyer round",
+                )
             if name == "approve":
                 cmd.add_argument(
                     "--confirm", required=True, help="the exact proposal ID from status"
@@ -72,17 +97,32 @@ async def _run(args):
             round_,
             key,
             Endpoint.from_dict(_configuration(args.route), args.route.parent),
-            _message(args.need),
+            None if args.command == "decline-pickup" else _message(args.need),
             args.command,
             confirm=getattr(args, "confirm", None),
         )
         if args.proof:
             _write_message(args.proof, update)
+        if getattr(args, "save_alternative", None):
+            if "alternative" not in summary:
+                raise ValueError("No alternative is available for this round.")
+            _require_new(args.save_alternative)
+            _write_message(args.save_alternative, summary["alternative"])
         return summary
     if not 0 <= args.port <= 65535:
         raise ValueError("Choose a valid server port.")
+    handler, alternative = agent.handle, None
+    if args.alternative:
+        handler, alternative = paired(agent, _configuration(args.alternative))
     async with listen(
-        round_, key, peers, agent.handle, args.tls, host=args.bind, port=args.port
+        round_,
+        key,
+        peers,
+        handler,
+        args.tls,
+        host=args.bind,
+        port=args.port,
+        alternative=alternative,
     ) as endpoint:
         print(json.dumps({"port": endpoint.port, "public_key": key.public_key}), flush=True)
         await asyncio.Future()

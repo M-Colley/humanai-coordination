@@ -4,7 +4,8 @@ import argparse
 import asyncio
 import os
 import sys
-from dataclasses import dataclass
+from contextlib import ExitStack
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -25,6 +26,7 @@ _PHASES = {
     "declined": "The supplier declined the reservation.",
     "expired": "The round expired.",
     "withdrawn": "The coordinator acknowledged your signed withdrawal.",
+    "opted_out": "You declined the shared pickup. The coordinator closed the revised round.",
 }
 _WITHDRAW_PHASES = {"collecting", "awaiting_quotes", "review"}
 _PRICE_FIELDS = ("target_days", "pack_size", "reference_unit_minor", "max_unit_minor")
@@ -44,6 +46,40 @@ class _Owner:
     need_path: Path
     inventory_path: Path | None
     forecast_options: dict
+    source: object | None = None
+
+    def with_costs(self, extra, minimum):
+        return replace(
+            self,
+            forecast_options={
+                **self.forecast_options,
+                "extra_pickup_minor": extra,
+                "minimum_gain_minor": minimum,
+            },
+        )
+
+    def alternative(self, config):
+        # Save a role-local round so the new need can be reopened after interruption.
+        if (self.source is None and self.inventory_path is None) or any(
+            self.forecast_options.get(field) is None for field in _PRICE_FIELDS
+        ):
+            raise ValueError(
+                "Reopen with your inventory source and forecast options to review a new need."
+            )
+        next_round = market.Round.from_dict(config)
+        path = self.need_path.with_name(self.need_path.name + ".pickup-round.json")
+        if os.path.lexists(path):
+            if market.Round.from_dict(_configuration(path)) != next_round:
+                raise ValueError("A different pickup configuration already exists.")
+        else:
+            _write_message(path, next_round.to_dict())
+        options = {**self.forecast_options, "extra_pickup_minor": None}
+        return replace(
+            self,
+            round=next_round,
+            need_path=self.need_path.with_name(self.need_path.name + ".pickup"),
+            forecast_options=options,
+        )
 
     def existing_need(self):
         if not os.path.lexists(self.need_path):
@@ -59,11 +95,18 @@ class _Owner:
         return household.Inventory.from_dict(_configuration(self.inventory_path))
 
     def preview_need(self):
+        if self.source is not None:
+            return self.source.preview(self.round, self.identity, self.forecast_options)
         return household.preview_need(
             self.round, self.identity.public_key, self._inventory(), **self.forecast_options
         )
 
     def sign_need(self, confirm):
+        if self.source is not None:
+            self.source.publish(
+                self.round, self.identity, self.need_path, confirm, self.forecast_options
+            )
+            return self.existing_need()
         need = household.approve_need(
             self.round,
             self.identity,
@@ -83,7 +126,7 @@ class _Owner:
 
 def _deadline(timestamp):
     try:
-        return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     except (OverflowError, OSError, ValueError):
         return f"Unix time {timestamp}"
 
@@ -94,7 +137,7 @@ def _price(amount, currency):
     return f"{amount} {currency} minor units"
 
 
-def _headline(summary, need, preview, currency):
+def _headline(summary, need, preview, currency, costs=None):
     if summary and summary.get("terms") is not None:
         terms = summary["terms"]
         price, total, savings = (
@@ -102,6 +145,15 @@ def _headline(summary, need, preview, currency):
             for field in ("unit_minor", "total_minor", "savings_minor")
         )
         heading = "Stock reserved" if summary["phase"] == "reserved" else "Verified offer"
+        if costs is not None:
+            extra, minimum = costs
+            net = terms["savings_minor"] - extra
+            benefit = _price(net, currency)
+            return (
+                f"{heading}  |  {terms['quantity']} units  |  {price} each\n"
+                f"Order {total}  |  Extra pickup {_price(extra, currency)}  |  Net saving {benefit}"
+                + ("\nBelow your minimum gain" if net < minimum else "")
+            )
         return (
             f"{heading}  |  {terms['quantity']} units\n"
             f"Total {total}  |  {price} each  |  Estimated savings {savings}"
@@ -110,6 +162,14 @@ def _headline(summary, need, preview, currency):
         units = need["payload"]["quantity"]
         return f"Your saved need  |  {units} units"
     if preview is not None and preview["quantity"] is not None:
+        if preview.get("status") in ("delayed", "unaffordable"):
+            return "This pickup does not meet your needs."
+        if preview.get("minimum_net_saving_minor") is not None:
+            return (
+                f"Proposed quantity  |  {preview['quantity']} units\n"
+                f"Price limit {_price(preview['max_unit_minor'], currency)} each  |  "
+                f"Minimum net saving {_price(preview['minimum_net_saving_minor'], currency)}"
+            )
         low, high = preview["quantity_range"]
         return f"Proposed quantity  |  {preview['quantity']} units\nEstimated range {low} to {high} units"
     return "Review your forecast before joining."
@@ -132,11 +192,30 @@ def _forecast_lines(preview, currency):
     details.extend(
         [
             f"Reference unit price {_price(preview['reference_unit_minor'], currency)}",
-            f"Maximum unit price {_price(preview['max_unit_minor'], currency)}",
+            (
+                f"Maximum unit price {_price(preview['max_unit_minor'], currency)}"
+                if preview["max_unit_minor"] is not None
+                else "No eligible price yet"
+            ),
             preview["reason"],
         ]
     )
+    if "estimated_stock_at_pickup_end" in preview:
+        details.append(
+            f"Estimated stock at pickup end {preview['estimated_stock_at_pickup_end']} units"
+        )
     return details
+
+
+def _pickup_text(round_):
+    pickup = round_.pickup
+    if pickup is None:
+        return ""
+    label = "handoff" if pickup.handoffs == 1 else "handoffs"
+    return (
+        f"{pickup.site}  |  {pickup.handoffs} supplier {label}\n"
+        f"{_deadline(pickup.starts_at)} to {_deadline(pickup.ends_at)}"
+    )
 
 
 def _outcome_lines(summary):
@@ -171,11 +250,15 @@ class OwnerConsole:
         self.summary = None
         self._busy = False
         self._results = SimpleQueue()
+        self._timer = None
+        self._traces = []
+        root.bind("<Destroy>", self._release, add="+")
 
         root.title("HumanAI Coordination Owner Console")
         screen_width, screen_height = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry(f"{min(660, screen_width - 40)}x{min(610, screen_height - 80)}")
-        root.minsize(min(540, screen_width - 40), min(414, screen_height - 80))
+        vertical = 125 if owner.round.pickup else 0
+        root.geometry(f"{min(710, screen_width - 40)}x{min(610 + vertical, screen_height - 80)}")
+        root.minsize(min(540, screen_width - 40), min(414 + vertical, screen_height - 80))
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
         title_font = font.Font(root=root, font="TkDefaultFont")
@@ -192,7 +275,7 @@ class OwnerConsole:
         frame = ttk.Frame(root, padding=16)
         frame.grid(sticky="nsew")
         frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(4, weight=1)
+        frame.rowconfigure(5, weight=1)
         heading = (
             "Practice round with simulated households and suppliers"
             if getattr(owner, "synthetic", False)
@@ -232,8 +315,42 @@ class OwnerConsole:
                 self.disclosure.configure(wraplength=width)
 
         root.bind("<Configure>", resize)
+        self.extra = tk.StringVar()
+        self.minimum = tk.StringVar()
+        self.pickup_info = tk.StringVar()
+        self.cost_inputs = []
+        if owner.round.pickup:
+            self.disclosure.configure(
+                text=_DISCLOSURE
+                + " All agents see the pickup site, time window and handoff count. Your additional cost stays local."
+            )
+            options = owner.forecast_options
+            extra = options.get("extra_pickup_minor")
+            self.extra.set("" if extra is None else str(extra))
+            self.minimum.set(str(options.get("minimum_gain_minor", 1)))
+            panel = ttk.Frame(frame)
+            panel.grid(row=4, column=0, sticky="ew", pady=(0, 10))
+            panel.columnconfigure(0, weight=1)
+            ttk.Label(
+                panel, textvariable=self.pickup_info, style="Owner.Section.TLabel", wraplength=475
+            ).grid(column=0, row=0, columnspan=2, sticky="w", pady=(0, 6))
+            units = (
+                "pence"
+                if owner.round.currency == "GBP"
+                else f"{owner.round.currency} minor units"
+            )
+            for index, (label, variable) in enumerate(
+                (("Extra pickup cost", self.extra), ("Minimum net gain", self.minimum)), 1
+            ):
+                ttk.Label(panel, text=f"{label} for this order ({units})").grid(
+                    column=0, row=index, sticky="w"
+                )
+                entry = ttk.Entry(panel, textvariable=variable, width=12)
+                entry.grid(column=1, row=index, sticky="e", pady=2)
+                self.cost_inputs.append(entry)
+                self._traces.append((variable, variable.trace_add("write", self._cost_changed)))
         review = ttk.Frame(frame)
-        review.grid(column=0, row=4, sticky="nsew")
+        review.grid(column=0, row=5, sticky="nsew")
         review.columnconfigure(0, weight=1)
         review.rowconfigure(0, weight=1)
         self.details = tk.Text(
@@ -257,7 +374,7 @@ class OwnerConsole:
         )
         self.details.tag_configure("body", spacing3=2)
         actions = ttk.Frame(frame)
-        actions.grid(column=0, row=5, sticky="ew", pady=(12, 0))
+        actions.grid(column=0, row=6, sticky="ew", pady=(12, 0))
         actions.columnconfigure((0, 1, 2), weight=1, uniform="action")
         self.buttons = {}
         for index, (action, label) in enumerate(
@@ -267,12 +384,15 @@ class OwnerConsole:
                 ("status", "Refresh status"),
                 ("approve", "Approve this exact offer"),
                 ("withdraw", "Withdraw my need"),
+                ("alternative", "Review other pickup"),
             ]
         ):
             button = ttk.Button(actions, text=label, command=lambda a=action: self.run(a))
             button.grid(row=index // 3, column=index % 3, sticky="ew", padx=2, pady=2)
             button.bind("<Return>", lambda event: event.widget.invoke())
             self.buttons[action] = button
+        if not owner.round.pickup:
+            self.buttons["alternative"].grid_remove()
         self.status.set(
             "Saved need verified. Refresh its status or explicitly send it."
             if need
@@ -281,7 +401,73 @@ class OwnerConsole:
         self.render()
         self.details.focus_set()
         if self.need is None:
-            root.after_idle(lambda: self.run("preview"))
+            if owner.round.pickup and self._costs() is None:
+                self.status.set(
+                    "Enter your own extra pickup cost, including zero. Refresh the forecast to continue."
+                )
+            else:
+                self._timer = root.after_idle(lambda: self.run("preview"))
+
+    def _release(self, event):
+        if event.widget is not self.root:
+            return
+        if self._timer is not None:
+            self.root.after_cancel(self._timer)
+            self._timer = None
+        for variable, trace in self._traces:
+            variable.trace_remove("write", trace)
+        self._traces.clear()
+        # Tk objects must be finalized by the creating thread, even on a late response.
+        self.status = self.headline = self.extra = self.minimum = self.pickup_info = None
+        self._fonts = ()
+
+    def _costs(self):
+        if not self.owner.round.pickup:
+            return None
+        values = (self.extra.get(), self.minimum.get())
+        if not all(s.isascii() and s.isdigit() and len(s) <= 12 for s in values):
+            return None
+        extra, minimum = map(int, values)
+        return (extra, minimum) if minimum > 0 else None
+
+    def _cost_changed(self, *_):
+        if self._busy:
+            return
+        if self.summary and self.summary["phase"] == "opted_out":
+            return
+        if self.need is None:
+            self.preview = None
+            self.status.set("Review your costs and refresh the forecast before joining.")
+        elif self.summary and self.summary.get("terms"):
+            self.status.set(
+                "Your recalculation leaves your signed decision unchanged."
+                if self.summary.get("approved")
+                else "Review the updated net saving before deciding."
+            )
+        if self._costs() is None:
+            self.status.set(
+                "Enter whole amounts. Extra cost can be zero. Minimum gain must be positive."
+            )
+        self.render()
+
+    def _change_round(self):
+        try:
+            selected = self.owner.alternative(self.summary["alternative"])
+            saved = selected.existing_need()
+        except (OSError, ValueError) as exc:
+            self.status.set(f"Could not open the alternative. {exc}")
+            return
+        self.owner = selected
+        self.need = saved
+        self.preview = self.summary = None
+        self.extra.set("")
+        self.status.set(
+            "New pickup. Enter your extra cost and refresh the forecast."
+            if not saved
+            else "Saved pickup need. Enter your costs and refresh status."
+        )
+        self.render()
+        self.cost_inputs[0].focus_set()
 
     def render(self):
         """Display one consistent decision state and enable only applicable actions."""
@@ -291,22 +477,54 @@ class OwnerConsole:
         self.buttons["join"].configure(
             text="Send saved need" if saved else "Join using reviewed need"
         )
+        costs = self._costs()
+        pickup = round_.pickup is not None
+        if pickup:
+            self.pickup_info.set(_pickup_text(round_))
+        acceptable = not pickup or costs is not None
+        if pickup and costs is not None and self.summary and self.summary.get("terms"):
+            acceptable = self.summary["terms"]["savings_minor"] - costs[0] >= costs[1]
+        if pickup and saved and phase is None and costs is not None:
+            signed = self.need["payload"]
+            acceptable = (
+                signed["quantity"] * (signed["reference_unit_minor"] - signed["max_unit_minor"])
+                - costs[0]
+                >= costs[1]
+            )
+        can_decline = bool(
+            pickup and round_.pickup.previous_round_id and not saved and phase is None
+        )
+        self.buttons["withdraw"].configure(
+            text="Decline new round" if can_decline else "Withdraw my need"
+        )
+        for entry in self.cost_inputs:
+            entry.configure(state="disabled" if self._busy or phase == "opted_out" else "normal")
         enabled = {
-            "preview": not saved,
+            "preview": not saved and acceptable and phase is None,
             "join": (
-                phase is None
+                phase is None and acceptable
                 if saved
-                else self.preview is not None and self.preview["preview_id"]
+                else phase is None and self.preview is not None and self.preview["preview_id"]
             ),
             "status": saved,
-            "approve": phase == "review"
+            "alternative": phase == "no_deal" and "alternative" in self.summary,
+            "approve": acceptable
+            and phase == "review"
             and self.summary.get("terms") is not None
             and not self.summary.get("approved"),
-            "withdraw": phase in _WITHDRAW_PHASES,
+            "withdraw": can_decline or phase in _WITHDRAW_PHASES,
         }
         for action, button in self.buttons.items():
             button.configure(state="normal" if enabled[action] and not self._busy else "disabled")
-        self.headline.set(_headline(self.summary, self.need, self.preview, round_.currency))
+        self.headline.set(
+            _headline(self.summary, self.need, self.preview, round_.currency, costs)
+        )
+        if phase == "opted_out":
+            self.headline.set("No new need was shared. No stock was reserved.")
+        if pickup and saved and costs is None:
+            self.headline.set("Enter your pickup expenses to check your net saving.")
+        elif pickup and saved and phase is None and not acceptable:
+            self.headline.set("Your saved price limit may fall short of your net saving target.")
         if saved:
             need = self.need["payload"]
             details = [
@@ -337,9 +555,32 @@ class OwnerConsole:
             f"Round {round_.round_id}  |  Deadline {_deadline(round_.expires_at)}",
             *details,
         ]
+        if can_decline:
+            text = [
+                "Declining ends this revised round for the group. Only your refusal is sent.",
+                *text,
+            ]
+        if phase == "opted_out":
+            text = [
+                "Your decision",
+                "You declined before joining the revised round.",
+                f"Refusal ID {self.summary['decline_id']}",
+            ]
+        if phase == "no_deal" and "alternative" in self.summary:
+            proposed = market.Round.from_dict(self.summary["alternative"])
+            text = [
+                "Available alternative",
+                _pickup_text(proposed),
+                "Review the new terms first. Choose Join to send a new request.",
+                "",
+                *text,
+            ]
+        if pickup:
+            text.append("Your expenses stay local. The derived limit goes to the coordinator.")
         if verification:
             text.extend(["", "Verification details", *verification])
         headings = {
+            "Available alternative",
             "Saved signed need",
             "Round details",
             "Simulated supplier plan",
@@ -350,13 +591,22 @@ class OwnerConsole:
         self.details.delete("1.0", "end")
         for line in text:
             self.details.insert("end", line + "\n", "heading" if line in headings else "body")
+        self.details.yview_moveto(0)
         self.details.configure(state="disabled")
 
     def run(self, action):
         if self.buttons[action].instate(["disabled"]):
             return
+        if action == "alternative":
+            self._change_round()
+            return
+        if action == "preview" and self.owner.round.pickup:
+            self.owner = self.owner.with_costs(*self._costs())
         need = self.need
         confirm = None
+        if action == "withdraw" and need is None:
+            action = "decline-pickup"
+            confirm = self.owner.round.round_id
         if action == "join" and need is None:
             confirm = self.preview["preview_id"]
         if action == "approve":
@@ -369,33 +619,40 @@ class OwnerConsole:
         )
         self.render()
 
+        # A network operation can outlive its window. Hold only the non-GUI inputs.
+        owner, results = self.owner, self._results
+
         def work():
             saved_need = need
             result, error = None, None
             try:
                 if action == "preview":
-                    result = self.owner.preview_need()
+                    result = owner.preview_need()
                 else:
                     if action == "join" and saved_need is None:
-                        saved_need = self.owner.sign_need(confirm)
-                    result = self.owner.contact(saved_need, action, confirm)
+                        saved_need = owner.sign_need(confirm)
+                    result = owner.contact(saved_need, action, confirm)
             except Exception as exc:
-                error = exc
-            self._results.put((action, saved_need, result, error))
+                error = exc.with_traceback(None)
+            results.put((action, saved_need, result, error))
 
         Thread(target=work, daemon=True).start()
-        self.root.after(30, self._complete)
+        self._timer = self.root.after(30, self._complete)
 
     def _complete(self):
+        self._timer = None
         try:
             action, need, result, error = self._results.get_nowait()
         except Empty:
-            self.root.after(30, self._complete)
+            self._timer = self.root.after(30, self._complete)
             return
         self._busy = False
         self.need = need
         if error is not None:
-            if action == "preview" or need is None:
+            if action == "decline-pickup":
+                self.preview = None
+                self.status.set("Refusal unconfirmed. Retry the same refusal to check it.")
+            elif action == "preview" or need is None:
                 self.preview = None
                 detail = str(error) if isinstance(error, ValueError) else type(error).__name__
                 self.status.set(f"Could not prepare the need. {detail}")
@@ -409,7 +666,11 @@ class OwnerConsole:
             self.status.set(result["reason"])
         else:
             self.summary = result
-            self.status.set(_PHASES[result["phase"]])
+            self.status.set(
+                "No deal. You can review another pickup without joining."
+                if "alternative" in result
+                else _PHASES[result["phase"]]
+            )
         self.render()
 
 
@@ -417,7 +678,12 @@ def _parser():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("round", "route", "key", "need"):
         parser.add_argument(f"--{name}", type=Path, required=True)
-    parser.add_argument("--inventory", type=Path, help="owner-local inventory for a new need")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--inventory", type=Path, help="owner-local inventory for a new need")
+    source.add_argument("--vault", type=Path, help="encrypted Twin inventory")
+    parser.add_argument("--ids", nargs="+", help="selected stock note IDs in date order")
+    parser.add_argument("--extra-pickup-minor", type=int)
+    parser.add_argument("--minimum-gain-minor", type=int, default=1)
     for field in _PRICE_FIELDS:
         parser.add_argument("--" + field.replace("_", "-"), type=int)
     return parser
@@ -426,8 +692,14 @@ def _parser():
 def main(argv=None):
     """Open the local console with explicit role files and optional forecast inputs."""
     args = _parser().parse_args(argv)
+    with ExitStack() as stack:
+        return _launch(args, stack)
+
+
+def _launch(args, stack):
     try:
         import tkinter as tk
+        from tkinter import simpledialog
     except ImportError:
         print("Owner console requires Python with Tk support.", file=sys.stderr)
         return 1
@@ -436,24 +708,53 @@ def main(argv=None):
         identity = Identity.load(args.key)
         if identity.public_key not in round_.buyers:
             raise ValueError("Use the buyer's own round and key.")
+        if bool(args.vault) != bool(args.ids):
+            raise ValueError("Use --vault and --ids together.")
+        prices = {field: getattr(args, field) for field in _PRICE_FIELDS}
+        if round_.pickup is None and (
+            args.extra_pickup_minor is not None or args.minimum_gain_minor != 1
+        ):
+            raise ValueError("Pickup costs require agreed pickup terms.")
         owner = _Owner(
             round_,
             identity,
             Endpoint.from_dict(_configuration(args.route), args.route.parent),
             args.need,
             args.inventory,
-            {field: getattr(args, field) for field in _PRICE_FIELDS},
+            {
+                **prices,
+                "extra_pickup_minor": args.extra_pickup_minor,
+                "minimum_gain_minor": args.minimum_gain_minor,
+            },
         )
         need = owner.existing_need()
         if need is None and (
-            args.inventory is None
-            or any(value is None for value in owner.forecast_options.values())
+            not (args.inventory or args.vault) or any(value is None for value in prices.values())
         ):
             raise ValueError(
-                "Provide an inventory, target days, pack size, reference price, "
-                "and maximum price to create a new need."
+                "Provide inventory counts or selected notes, target days, pack size, "
+                "reference price and maximum price to create a new need."
             )
         root = tk.Tk()
+        if args.vault:
+            from .owner_source import stock_notes
+
+            root.withdraw()
+            password = simpledialog.askstring(
+                "Unlock selected stock notes", "Vault passphrase", show="*", parent=root
+            )
+            if not password:
+                root.destroy()
+                return 0
+            try:
+                source = stack.enter_context(stock_notes(args.vault, args.ids, password))
+            except Exception:
+                root.destroy()
+                raise
+            finally:
+                del password
+            owner = replace(owner, source=source)
+            root.deiconify()
         OwnerConsole(root, owner, need)
         root.mainloop()
     except (OSError, ValueError, tk.TclError) as exc:

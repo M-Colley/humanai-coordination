@@ -1,9 +1,7 @@
 """One signed exchange per authenticated WebSocket connection."""
 
 import asyncio
-import hashlib
 import ipaddress
-import json
 import os
 import secrets
 import ssl
@@ -19,7 +17,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import WebSocketException
 
-from .market import _integer, _key, _read, _shape
+from .market import _agreement, _integer, _key, _read, _shape
 from .messages import (
     MAX_MESSAGE_BYTES,
     _canonical,
@@ -100,15 +98,10 @@ class Endpoint:
         return f"wss://{host}:{self.port}/v1"
 
 
-def _agreement(round_):
-    terms = {
-        **round_.terms,
-        "coordinator": round_.coordinator,
-        "suppliers": sorted(round_.suppliers),
-    }
-    return hashlib.sha256(
-        json.dumps(terms, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+def _path(round_):
+    if round_.pickup is not None and round_.pickup.previous_round_id is not None:
+        return "/v1/pickup"
+    return "/v1"
 
 
 async def exchange(round_, owner, peer, endpoint, body):
@@ -118,7 +111,9 @@ async def exchange(round_, owner, peer, endpoint, body):
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     async with (
         asyncio.timeout(24),
-        connect(endpoint.uri, ssl=context, proxy=None, **_SOCKET) as ws,
+        connect(
+            endpoint.uri.removesuffix("/v1") + _path(round_), ssl=context, proxy=None, **_SOCKET
+        ) as ws,
     ):
         greeting = decode_message(await ws.recv())
         hello = _read(round_, greeting, "hello", (peer,), None)
@@ -145,34 +140,44 @@ async def exchange(round_, owner, peer, endpoint, body):
 
 
 @asynccontextmanager
-async def listen(round_, identity, peers, handler, directory, *, host="127.0.0.1", port=0):
+async def listen(
+    round_, identity, peers, handler, directory, *, host="127.0.0.1", port=0, alternative=None
+):
     """Start one role. The peer proves identity on each connection, including status reads."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(directory / "public.pem", directory / "server.key")
 
+    routes = {_path(round_): (round_, handler)}
+    if alternative is not None:
+        child, callback = alternative
+        if _path(child) == _path(round_):
+            raise ValueError("Expected a separate pickup agreement.")
+        routes[_path(child)] = (child, callback)
+
     async def accept(ws):
         try:
             async with asyncio.timeout(10):
-                if ws.request.path != "/v1":
+                if ws.request.path not in routes:
                     raise ValueError("Unknown protocol.")
+                active, handle = routes[ws.request.path]
                 greeting = identity.sign(
                     "hello",
-                    round_.round_id,
-                    {"nonce": secrets.token_hex(32), "agreement": _agreement(round_)},
+                    active.round_id,
+                    {"nonce": secrets.token_hex(32), "agreement": _agreement(active)},
                 )
                 await ws.send(_canonical(greeting))
                 incoming = decode_message(await ws.recv())
-                delivery = _read(round_, incoming, "deliver", peers, identity.public_key)
+                delivery = _read(active, incoming, "deliver", peers, identity.public_key)
                 _shape(delivery, "hello", "action")
                 if delivery["hello"] != message_id(greeting) or not isinstance(
                     delivery["action"], dict
                 ):
                     raise ValueError("Expected this connection's challenge.")
-            result = await handler(incoming["sender"], delivery["action"])
+            result = await handle(incoming["sender"], delivery["action"])
             response = identity.sign(
                 "update",
-                round_.round_id,
+                active.round_id,
                 {"delivery": message_id(incoming), "result": result},
                 incoming["sender"],
             )
