@@ -1,5 +1,6 @@
 """Exercise owner decisions and supplier inventory through the signed protocol."""
 
+import asyncio
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,7 @@ from threading import Barrier
 import pytest
 
 from humanai_coordination import ledger, market
+from humanai_coordination.agents import Supplier
 from humanai_coordination.messages import Identity, message_id
 
 NOW = 1_800_000_000
@@ -109,6 +111,87 @@ def signed_reservation(round_, parties, policy, *, quantities=(36, 44)):
         round_, parties.coordinator, needs, proposals, approvals, now=NOW
     )
     return request, quote, reservation
+
+
+@pytest.mark.parametrize("later", ["closed", "smaller"])
+def test_old_signed_packet_cannot_book_a_retired_inquiry(tmp_path, parties, later):
+    group = replace(make_round(parties), expires_at=2**53 - 1)
+    supplier = parties.suppliers[0]
+    policy = make_supply()
+    view = supplier_view(group)
+    path = tmp_path / "inquiries.db"
+    agent = Supplier(view, supplier, policy, path)
+    request, quote, reservation = signed_reservation(group, parties, policy)
+    coordinator = group.coordinator
+    assert asyncio.run(agent.handle(coordinator, {"request": request})) == {"quote": quote}
+    if later == "closed":
+        asyncio.run(agent.handle(coordinator, {"close": group.round_id}))
+    else:
+        revised, *_ = signed_reservation(group, parties, policy, quantities=(32, 34))
+        asyncio.run(agent.handle(coordinator, {"request": revised}))
+    with pytest.raises(ledger.Unavailable):
+        ledger.quote(view, supplier, request, policy, path)
+    with pytest.raises(ledger.Unavailable):
+        ledger.reserve(view, supplier, request, quote, reservation, policy, path)
+    assert agent.report()["inventory"]["booked_units"] == 0
+
+
+def test_closed_notification_cannot_reclassify_an_existing_booking(tmp_path, parties):
+    group = replace(make_round(parties), expires_at=2**53 - 1)
+    supplier = parties.suppliers[0]
+    policy = make_supply()
+    path = tmp_path / "inquiries.db"
+    view = supplier_view(group)
+    agent = Supplier(view, supplier, policy, path)
+    packet = signed_reservation(group, parties, policy)
+    asyncio.run(agent.handle(group.coordinator, {"request": packet[0]}))
+    receipt = ledger.reserve(view, supplier, *packet, policy, path)
+    asyncio.run(agent.handle(group.coordinator, {"close": group.round_id}))
+    assert ledger.reserve(view, supplier, *packet, policy, path) == receipt
+    plan = agent.report()
+    assert plan["inventory"]["booked_units"] == 80
+    assert plan["closed_unbooked_units"] == 0
+    assert plan["demand"]["observed_booked_units"] == 80
+
+
+def test_close_and_reservation_serialize_across_ledger_connections(tmp_path, parties):
+    group = replace(make_round(parties), expires_at=2**53 - 1)
+    supplier = parties.suppliers[0]
+    policy = make_supply()
+    path = tmp_path / "concurrent.db"
+    view = supplier_view(group)
+    agent = Supplier(view, supplier, policy, path)
+    packet = signed_reservation(group, parties, policy)
+    asyncio.run(agent.handle(group.coordinator, {"request": packet[0]}))
+    start = Barrier(2, timeout=10)
+
+    def close():
+        start.wait()
+        return asyncio.run(agent.handle(group.coordinator, {"close": group.round_id}))
+
+    def reserve():
+        start.wait()
+        try:
+            return ledger.reserve(view, supplier, *packet, policy, path)
+        except ledger.Unavailable:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        closure = executor.submit(close)
+        receipt = executor.submit(reserve).result()
+        assert closure.result() == {"closed": group.round_id}
+
+    report = agent.report()
+    assert report["demand"]["open_unbooked_units"] == 0
+    if receipt is None:
+        assert report["closed_unbooked_units"] == 80
+        assert report["inventory"]["booked_units"] == 0
+        with pytest.raises(ledger.Unavailable):
+            ledger.reserve(view, supplier, *packet, policy, path)
+    else:
+        assert report["closed_unbooked_units"] == 0
+        assert report["inventory"]["booked_units"] == 80
+        assert ledger.reserve(view, supplier, *packet, policy, path) == receipt
 
 
 def test_two_offers_choose_feasible_savings_and_keep_individual_needs_local(tmp_path, parties):

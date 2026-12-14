@@ -37,24 +37,44 @@ class Supplier:
         self.supply = supply
         self.path = path
 
-    def _observe(self, request):
-        _request(self.round, request)
-        self.round.require_open()
+    def _record_inquiry(self, request):
+        """Commit a newer aggregate or a terminal closure alongside the stock ledger."""
+        if request is not None:
+            _request(self.round, request)
+            self.round.require_open()
+        key = (self.identity.public_key, self.round.coordinator, self.round.round_id)
         with closing(_database(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            booked = ledger._round_booking(db, self.identity.public_key, self.round)
+            if booked is not None:
+                # A receipt takes precedence over any late close or quote attempt.
+                ledger._booking(self.identity.public_key, booked)
+                return
             db.execute(
                 "CREATE TABLE IF NOT EXISTS inquiries ("
                 "supplier TEXT, coordinator TEXT, round_id TEXT, terms TEXT, inquiry TEXT, closed INTEGER,"
                 "PRIMARY KEY(supplier, coordinator, round_id))"
             )
+            terms = json.dumps(asdict(self.round))
+            if request is None:
+                # A close can arrive before the first request. Keep its quantity unknown.
+                db.execute(
+                    "INSERT INTO inquiries VALUES (?, ?, ?, ?, NULL, 1) "
+                    "ON CONFLICT(supplier, coordinator, round_id) DO UPDATE SET closed=1",
+                    (*key, terms),
+                )
+                return
+            current = ledger._current_inquiry(db, self.identity.public_key, self.round)
+            if current is not None:
+                if message_id(current) == message_id(request):
+                    return
+                # The roster is fixed. Only withdrawals can revise the requested quantity.
+                if request["payload"]["quantity"] >= current["payload"]["quantity"]:
+                    raise ledger.Unavailable("The group has already reduced its quantity.")
             db.execute(
-                "INSERT OR REPLACE INTO inquiries VALUES (?, ?, ?, ?, ?, 0)",
-                (
-                    self.identity.public_key,
-                    self.round.coordinator,
-                    self.round.round_id,
-                    json.dumps(asdict(self.round)),
-                    json.dumps(request),
-                ),
+                "INSERT INTO inquiries VALUES (?, ?, ?, ?, ?, 0) "
+                "ON CONFLICT(supplier, coordinator, round_id) DO UPDATE SET inquiry=excluded.inquiry",
+                (*key, terms, json.dumps(request)),
             )
 
     def report(self):
@@ -65,7 +85,8 @@ class Supplier:
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inquiries'"
             ).fetchone():
                 rows = db.execute(
-                    "SELECT terms, inquiry, closed FROM inquiries WHERE supplier=?",
+                    "SELECT terms, inquiry, closed FROM inquiries "
+                    "WHERE supplier=? AND inquiry IS NOT NULL",
                     (self.identity.public_key,),
                 ).fetchall()
             else:
@@ -91,19 +112,14 @@ class Supplier:
         if sender != self.round.coordinator:
             raise ValueError("Unknown coordinator.")
         if action == {"close": self.round.round_id}:
-            with closing(_database(self.path)) as db, db:
-                if db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inquiries'"
-                ).fetchone():
-                    db.execute(
-                        "UPDATE inquiries SET closed=1 WHERE supplier=? AND coordinator=? AND round_id=?",
-                        (self.identity.public_key, sender, self.round.round_id),
-                    )
+            self._record_inquiry(None)
             return {"closed": self.round.round_id}
         if set(action) == {"request"}:
             request = action["request"]
-            self._observe(request)
             try:
+                if request is None:
+                    raise ValueError("Expected a signed aggregate request.")
+                self._record_inquiry(request)
                 quote = ledger.quote(self.round, self.identity, request, self.supply, self.path)
             except ledger.Unavailable:
                 return {"declined": message_id(request)}

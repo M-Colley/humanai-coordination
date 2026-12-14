@@ -184,6 +184,72 @@ def test_no_feasible_quote_and_no_partial_booking(tmp_path):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("observed_units", [0, 72])
+def test_closed_inquiry_rejects_late_quote_after_supplier_restart(tmp_path, observed_units):
+    pool = Pool(tmp_path, limit=24)
+    request = market.request(pool.round, pool.coord, pool.needs)
+    seller = pool.sellers[0]
+    peer = seller.identity.public_key
+
+    async def scenario():
+        async with pool.host():
+            if observed_units:
+                assert (await pool.join())["phase"] == "no_deal"
+            else:
+                reply = await exchange(
+                    pool.round,
+                    pool.coord,
+                    peer,
+                    pool.routes[peer],
+                    {"close": pool.round.round_id},
+                )
+                assert reply["payload"]["result"] == {"closed": pool.round.round_id}
+
+        reopened = Supplier(seller.round, seller.identity, seller.supply, seller.path)
+        pool.sellers[0] = reopened
+        async with pool.host():
+            reply = await exchange(
+                pool.round, pool.coord, peer, pool.routes[peer], {"request": request}
+            )
+            assert reply["payload"]["result"] == {"declined": message_id(request)}
+            report = reopened.report()
+            assert report["closed_unbooked_units"] == observed_units
+            assert report["demand"]["open_unbooked_units"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_delayed_larger_inquiry_cannot_replace_post_withdrawal_demand(tmp_path):
+    pool = Pool(tmp_path)
+    older = market.request(pool.round, pool.coord, pool.needs)
+    current = market.request(pool.round, pool.coord, pool.needs[:2])
+    seller = pool.sellers[0]
+    peer = seller.identity.public_key
+
+    async def scenario():
+        async with pool.host():
+            assert (await pool.join())["phase"] == "review"
+            assert seller.report()["demand"]["open_unbooked_units"] == 72
+            assert (await pool.send(2, "withdraw"))[0]["phase"] == "withdrawn"
+            assert seller.report()["demand"]["open_unbooked_units"] == 42
+
+        reopened = Supplier(seller.round, seller.identity, seller.supply, seller.path)
+        pool.sellers[0] = reopened
+        async with pool.host():
+            reply = await exchange(
+                pool.round, pool.coord, peer, pool.routes[peer], {"request": older}
+            )
+            assert reply["payload"]["result"] == {"declined": message_id(older)}
+            report = reopened.report()
+            assert report["closed_unbooked_units"] == 0
+            assert report["demand"]["open_unbooked_units"] == 42
+            assert [(row["request_id"], row["quantity"]) for row in report["requests"]] == [
+                (message_id(current), 42)
+            ]
+
+    asyncio.run(scenario())
+
+
 def test_wrong_certificate_round_identity_and_replayed_delivery(tmp_path):
     pool = Pool(tmp_path)
 
