@@ -167,7 +167,14 @@ def main(argv=None):
     parser.add_argument(
         "--pool", action="store_true", help="review a shared pickup expense with --pickup"
     )
+    parser.add_argument(
+        "--choose-counts",
+        action="store_true",
+        help="select encrypted practice counts with --twin",
+    )
     args = parser.parse_args(argv)
+    if args.choose_counts and not args.twin:
+        parser.error("--choose-counts requires --twin")
     if args.pool and not args.pickup:
         parser.error("--pool requires --pickup")
     if args.twin and not args.pickup:
@@ -190,6 +197,16 @@ def main(argv=None):
             else:
                 owner = DemoOwner(Path(temp))
             root = tk.Tk()
+            if args.choose_counts:
+                from .stock_picker import choose_counts
+
+                root.withdraw()
+                source = choose_counts(root, owner.source, owner.round.sku)
+                if source is None:
+                    root.destroy()
+                    return 0
+                owner = replace(owner, source=source)
+                root.deiconify()
             OwnerConsole(root, owner)
             root.mainloop()
     except (OSError, ValueError, tk.TclError) as exc:

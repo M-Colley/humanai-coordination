@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "humanai-coordination"
-version = "0.7.0"
+version = "0.8.0"
 description = "Owner-authorized coordination between personal agents and supplier agents"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -19,6 +19,9 @@ dependencies = [
 oscar = ["django>=5.2,<6.2", "django-oscar>=4.2.1,<5"]
 
 [dependency-groups]
+a2a = [
+    "a2a-sdk[grpc]==1.4.1",
+]
 dev = ["pytest>=8.3", "ruff>=0.12"]
 shop = [
     "django>=5.2,<6.2",
@@ -52,4 +55,4 @@ line-length = 98
 select = ["E4", "E7", "E9", "F", "I", "UP"]
 
 [tool.uv.sources]
-humanai-twin = { url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.26.0/humanai_twin-0.26.0-py3-none-any.whl" }
+humanai-twin = { url = "https://github.com/M-Colley/humanai-twin/releases/download/v0.26.1/humanai_twin-0.26.1-py3-none-any.whl" }

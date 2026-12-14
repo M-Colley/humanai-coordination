@@ -1,0 +1,19 @@
+{
+  "protocol": "twin-stock-notes-v1",
+  "synthetic": true,
+  "notes_written_via_cli": 6,
+  "selected_observations": 4,
+  "signed_need": {
+    "max_unit_minor": 28,
+    "quantity": 24,
+    "reference_unit_minor": 29
+  },
+  "checks": {
+    "other_items_and_ungranted_notes_excluded": true,
+    "restock_included_in_forecast": true,
+    "missing_confirmation_blocked": true,
+    "withdrawal_blocked_publication_and_reselection": true,
+    "restored_permission_required_fresh_review": true,
+    "signed_request_omits_source_notes_and_identifiers": true
+  }
+}

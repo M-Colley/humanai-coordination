@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from threading import Event
 
 from . import twin
+from .messages import message_id
 
 
 class HistoryChanged(ValueError):
@@ -12,20 +13,48 @@ class HistoryChanged(ValueError):
 
 
 class StockNotes:
-    def __init__(self, executor, vault, ids):
+    def __init__(self, executor, vault, ids, *, selection_revision=None):
         self.executor = executor
         self.vault = vault
         self.ids = tuple(ids)
+        self.selection_revision = selection_revision
+        self._issued = {}
 
     def preview(self, round_, identity, options):
         return self.executor.submit(
-            twin.preview, self.vault, round_, identity.public_key, self.ids, **options
+            twin.preview,
+            self.vault,
+            round_,
+            identity.public_key,
+            self.ids,
+            expected_revision=self.selection_revision,
+            **options,
         ).result()
 
     def publish(self, round_, identity, path, confirm, options):
-        return self.executor.submit(
-            twin.publish, self.vault, round_, identity, self.ids, path, confirm=confirm, **options
+        need, revision = self.executor.submit(
+            twin.publish,
+            self.vault,
+            round_,
+            identity,
+            self.ids,
+            path,
+            confirm=confirm,
+            expected_revision=self.selection_revision,
+            **options,
         ).result()
+
+        self._issued[message_id(need)] = revision
+        return need
+
+    def decision_revision(self, need, history_revision):
+        # Files opened in another session have an independent lifetime.
+        revision = self._issued.get(message_id(need))
+        if revision is None and self.selection_revision is not None:
+            raise HistoryChanged("This need came from a different selection.")
+        if revision is not None and history_revision not in (None, revision):
+            raise HistoryChanged("Review the counts and outcomes together.")
+        return revision if revision is not None else history_revision
 
     def history(self, round_, need, identifiers):
         from datetime import UTC, datetime

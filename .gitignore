@@ -9,3 +9,8 @@ dist/
 *.key
 *.sqlite*
 private/
+*.vault
+*.vault-*
+*-need.json
+need.json
+need.json.pickup*

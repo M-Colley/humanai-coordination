@@ -1,0 +1,37 @@
+{
+  "sdk": "1.4.1",
+  "protocol": "a2a-aggregate-pickup-v1",
+  "rpc": "SendMessage",
+  "transport": "gRPC over loopback TLS",
+  "structured_quantity_type": "float",
+  "structured_rejected": true,
+  "altered_quantity_rejected": true,
+  "raw_request_and_quote_bytes_preserved": true,
+  "request_payload_fields": [
+    "currency",
+    "expires_at",
+    "pickup",
+    "quantity",
+    "region",
+    "sku"
+  ],
+  "out_of_order_parts_rejected": true,
+  "veto_at_zero_gain": true,
+  "missing_approval_blocks_finalization": true,
+  "open_demand_before_booking": 72,
+  "booked_before_approval": 0,
+  "booked_after_retry": 72,
+  "available_after_retry": 28,
+  "identical_receipt_after_reopen": true,
+  "units_requested": 72,
+  "proposed_shares_minor": [
+    30,
+    18,
+    42
+  ],
+  "minimum_gains_minor": [
+    6,
+    6,
+    6
+  ]
+}
