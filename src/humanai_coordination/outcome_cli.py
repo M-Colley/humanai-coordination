@@ -1,6 +1,7 @@
 """Record or review a household's pickup outcome in its local encrypted Twin vault."""
 
 import argparse
+import asyncio
 import getpass
 import json
 import sqlite3
@@ -8,9 +9,13 @@ import sys
 import warnings
 from pathlib import Path
 
-from . import outcomes
-from .cli import _configuration, _message
+from websockets.exceptions import WebSocketException
+
+from . import count_client, outcomes
+from .cli import _configuration, _message, _require_new, _write_message
 from .market import Round
+from .messages import Identity
+from .transport import Endpoint
 
 
 def _prompt(label):
@@ -87,6 +92,63 @@ def _show(args):
             print(json.dumps(report, indent=2, allow_nan=False), flush=True)
 
 
+_STATUS = {
+    "waiting_keys": "Wait for all booked households to enroll. No count has been shared.",
+    "ready": "Review the complete roster before choosing Submit. Your count is still local.",
+    "waiting_counts": "Your submission is recorded. Other households still need to submit.",
+    "matched": "The coordinator reports matching totals. This cannot establish who received each unit.",
+    "discrepancy": "The totals differ. Review the distribution together before relying on these records.",
+}
+
+
+def _group(args):
+    owner = Identity.load(args.key)
+    offline = args.command == "verify-group"
+    if offline:
+        reply = _message(args.proof)
+    else:
+        route = Endpoint.from_dict(_configuration(args.route), args.route.parent)
+        if args.proof:
+            if args.proof.resolve() in (
+                args.session.resolve(),
+                count_client._lock_path(args.session).resolve(),
+            ):
+                raise ValueError("Choose a proof path separate from the session files.")
+            _require_new(args.proof)
+
+    def consent(prompt):
+        word = "ENROLL" if args.action == "enroll" else "SHARE"
+        print(prompt, file=sys.stderr)
+        return _prompt(f"Type {word} to proceed. Any other answer cancels.") == word
+
+    with _unlock(args.vault) as vault:
+        revision = vault.revision()
+        if offline:
+            report = count_client.verify_saved(vault, args.id, owner, args.session, reply)
+        else:
+            report, reply = asyncio.run(
+                count_client.check_group(
+                    vault,
+                    args.id,
+                    owner,
+                    route,
+                    args.session,
+                    action=args.action,
+                    confirm=consent,
+                )
+            )
+        with vault.guard_revision(revision):
+            if args.proof and not offline:
+                _write_message(args.proof, reply)
+            if offline:
+                print(
+                    "This signed response shows the status at the time of the request.",
+                    file=sys.stderr,
+                )
+            print(_STATUS[report["status"]], file=sys.stderr)
+            print(json.dumps(report, indent=2), flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -97,12 +159,63 @@ def main(argv=None):
     show = commands.add_parser("show", help="check the evidence and display the local outcome")
     show.add_argument("--vault", type=Path, required=True)
     show.add_argument("--id", required=True)
+    practice = commands.add_parser(
+        "practice-group", help="try a local check with two scripted households"
+    )
+    practice.add_argument("--discrepancy", action="store_true", help="simulate a missing unit")
+    inspect = commands.add_parser(
+        "inspect-group", help="check the bounds locally without contacting anyone"
+    )
+    inspect.add_argument("--id", required=True, help="outcome note with the signed handoff")
+    inspect.add_argument("--vault", type=Path, required=True)
+    inspect.add_argument("--key", type=Path, required=True)
+    for name, help_text in (
+        ("check-group", "enroll, contribute a masked count or check progress"),
+        ("verify-group", "verify an earlier signed group result offline"),
+        ("group-window", "review the group count in a desktop window"),
+    ):
+        cmd = commands.add_parser(name, help=help_text)
+        for path in ("vault", "key", "session"):
+            cmd.add_argument("--" + path, type=Path, required=True)
+        cmd.add_argument("--id", required=True, help="outcome note with the signed handoff")
+        if name != "verify-group":
+            cmd.add_argument("--route", type=Path, required=True)
+        if name == "check-group":
+            cmd.add_argument("--action", choices=["enroll", "status", "submit"], required=True)
+        if name != "group-window":
+            cmd.add_argument("--proof", type=Path, required=name == "verify-group")
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
             _record(args)
-        else:
+        elif args.command == "show":
             _show(args)
+        elif args.command == "inspect-group":
+            with _unlock(args.vault) as vault:
+                revision, check = count_client._selected(vault, args.id, Identity.load(args.key))
+                with vault.guard_revision(revision):
+                    print(check.bounds_text(), file=sys.stderr)
+                    print(
+                        json.dumps(
+                            {
+                                "received": check.received,
+                                "collected": check.collected,
+                                **check.bounds(),
+                            },
+                            indent=2,
+                        ),
+                        flush=True,
+                    )
+        elif args.command == "practice-group":
+            from .count_practice import launch
+
+            return launch(discrepancy=args.discrepancy)
+        elif args.command == "group-window":
+            from .count_window import launch
+
+            return launch(args)
+        else:
+            _group(args)
     except ImportError:
         print("Install the Twin group with uv sync --locked --group twin.", file=sys.stderr)
         return 1
@@ -111,6 +224,11 @@ def main(argv=None):
         return 1
     except (KeyboardInterrupt, EOFError):
         print("Pickup outcome operation interrupted.", file=sys.stderr)
+        return 1
+    except WebSocketException:
+        print(
+            "Coordinator connection interrupted. Refresh status before retrying.", file=sys.stderr
+        )
         return 1
     except (ValueError, OSError, sqlite3.Error) as exc:
         print(f"Pickup outcome operation failed. {exc}", file=sys.stderr)

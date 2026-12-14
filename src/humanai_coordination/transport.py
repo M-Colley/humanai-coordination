@@ -5,7 +5,7 @@ import ipaddress
 import os
 import secrets
 import ssl
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -104,7 +104,7 @@ def _path(round_):
     return "/v1"
 
 
-async def exchange(round_, owner, peer, endpoint, body):
+async def exchange(round_, owner, peer, endpoint, body, *, send_guard=nullcontext):
     """Authenticate the server and agreed terms before releasing a signed action."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations(cafile=str(endpoint.certificate))
@@ -130,7 +130,11 @@ async def exchange(round_, owner, peer, endpoint, body):
             },
             peer,
         )
-        await ws.send(_canonical(signed))
+        # Recheck revocable evidence after peer authentication. The critical
+        # section covers publication of one bounded frame, never response time.
+        frame = _canonical(signed)
+        with send_guard():
+            await ws.send(frame)
         reply = decode_message(await ws.recv())
         payload = _read(round_, reply, "update", (peer,), owner.public_key)
         _shape(payload, "delivery", "result")

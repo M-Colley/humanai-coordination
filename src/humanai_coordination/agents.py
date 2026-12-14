@@ -181,6 +181,21 @@ class _Journal:
         return version + 1
 
 
+def _eligible(round_, state, sender, need_id, receipt_id):
+    """Limit post-pickup actions to approved households in this exact booking."""
+    if (
+        round_.pickup is None
+        or state["phase"] != "reserved"
+        or sender not in round_.buyers
+        or sender not in state["approvals"]
+        or sender in state["withdrawals"]
+        or sender not in state["needs"]
+        or message_id(state["needs"][sender]) != need_id
+        or message_id(state["receipt"]) != receipt_id
+    ):
+        raise ValueError("This household has no matching pickup reservation.")
+
+
 class Coordinator:
     """Collect a fixed invited cohort, renegotiate after withdrawals and relay receipts."""
 
@@ -337,44 +352,65 @@ class Coordinator:
                 pass  # Retry undelivered closures on the next status check.
 
         await asyncio.gather(*(notify(peer) for peer in pending))
-        state["notified"] = sorted(completed)
-        self._journal.save(version, state)
+        if completed == set(state.get("notified", [])):
+            return
+        # Retrieval and opt-in count checks can commit while a shop is being notified.
+        current, latest = self._journal.load()
+        if current != version:
+            if latest["phase"] != state["phase"]:
+                return
+            completed.update(latest.get("notified", []))
+        latest["notified"] = sorted(completed)
+        self._journal.save(current, latest)
 
     async def _collection(self, sender, action):
         """Relay a supplier's aggregate handoff only to a member of this booking."""
         from . import handoff
 
         _shape(action, "pickup_receipt", "need_id")
-        _, state = self._journal.load()
-        if (
-            self.round.pickup is None
-            or state["phase"] != "reserved"
-            or sender not in self.round.buyers
-            or sender not in state["approvals"]
-            or sender in state["withdrawals"]
-            or message_id(state["needs"][sender]) != action["need_id"]
-            or message_id(state["receipt"]) != action["pickup_receipt"]
-        ):
-            raise ValueError("This household has no matching pickup reservation.")
-        receipt = state["receipt"]
-        supplier = receipt["sender"]
+        receipt_id = action["pickup_receipt"]
+
+        def load():
+            version, state = self._journal.load()
+            _eligible(self.round, state, sender, action["need_id"], receipt_id)
+            saved = state.get("handoff")
+            if saved is not None:
+                handoff.verify(
+                    self.round, state["reservation"]["reservation"], state["receipt"], saved
+                )
+            return version, state, saved
+
+        _, state, saved = load()
+        if saved is not None:
+            return {"handoff": saved}
+        supplier = state["receipt"]["sender"]
         reply = await exchange(
             self.round,
             self.identity,
             supplier,
             self.routes[supplier],
-            {"pickup_receipt": action["pickup_receipt"]},
+            {"pickup_receipt": receipt_id},
         )
-        result = _shape(reply["payload"]["result"], "handoff")
-        if result["handoff"] is not None:
-            handoff.verify(
-                self.round, state["reservation"]["reservation"], receipt, result["handoff"]
-            )
-        return result
+        signed = _shape(reply["payload"]["result"], "handoff")["handoff"]
+        # Another household may have received a final statement while this call was in flight.
+        version, state, saved = load()
+        if signed is None:
+            return {"handoff": saved}
+        handoff.verify(self.round, state["reservation"]["reservation"], state["receipt"], signed)
+        if saved is None:
+            state["handoff"] = signed
+            self._journal.save(version, state)
+        elif message_id(saved) != message_id(signed):
+            raise ValueError("The supplier issued conflicting handoffs for one receipt.")
+        return {"handoff": signed}
 
     async def handle(self, sender, action):
         if "pickup_receipt" in action:
             return await self._collection(sender, action)
+        if "count_check" in action:
+            from .count_server import respond
+
+            return respond(self, sender, action)
         # Accept and durably record the decision before yielding to any network task.
         version, state = self._journal.load()
         if self._accept(state, sender, action):

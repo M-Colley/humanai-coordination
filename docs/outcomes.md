@@ -2,6 +2,8 @@
 
 A supplier signs a reservation. The household later reports how many units arrived, what they paid, what the trip cost and how much stock remains. A new offer can draw on both observations. The supplier signs the reservation and can also sign a [final group count](oscar.md#verify-the-group-count-as-a-household). The household supplies its own account of collection and payment.
 
+After saving an outcome with a supplier statement, an owner can [check the count locally or join an optional group comparison](counts.md). Saving a note grants no permission to send a contribution.
+
 ## Try one decision
 
 Run the [shared pickup](pickup.md#try-the-owner-decision) with `uv run --locked --group twin humanai-practice --pickup --twin`. Allow 30p for travel in the second round and approve the 26p offer. Select **Record outcome**. Practice advances the clock by a day and proposes synthetic values. Review 24 received units, £6.24 paid, 90p of travel and 32 units on hand. The estimate changes from a 42p saving to an 18p loss.

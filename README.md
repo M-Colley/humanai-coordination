@@ -4,6 +4,16 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Check a pickup with two other household agents
+
+```sh
+uv run --locked --group twin python -m humanai_coordination.outcome_cli practice-group
+```
+
+Choose **Review enrollment** and **Enroll**. Then choose **Review count** and decide whether to submit a masked contribution. The coordinator compares three household reports with the store's signed count of 66. Add `--discrepancy` to simulate a missing unit. The practice uses local temporary data. [Try both outcomes and inspect what the group could infer](docs/counts.md).
+
+![The owner reviews a private household count before choosing whether to share a masked value.](docs/group-review.png)
+
 ## Connect a supplier to store inventory
 
 ```sh
