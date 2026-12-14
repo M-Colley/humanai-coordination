@@ -35,6 +35,10 @@ jobs:
           export HUMANAI_TEST_POSTGRES_BIN="$(pg_config --bindir)"
           test -x "$HUMANAI_TEST_POSTGRES_BIN/initdb"
           uv run --locked --all-groups --with 'psycopg[binary]==3.3.10' pytest -q -rs tests/test_oscar_checkout.py::test_concurrent_checkout_and_pickup
+      - name: Verify Twin notes through the installed CLI
+        run: uv run --locked --group twin python scripts/verify_stock_notes.py --check
+      - name: Verify the signed A2A exchange over loopback TLS
+        run: uv run --locked --group a2a python scripts/verify_a2a_pickup.py --check
       - run: uv run --locked --all-groups python scripts/verify_oscar.py --check
       - run: uv run --locked --all-groups python scripts/verify_oscar.py --pool --check
       - run: uv run --locked --group twin python scripts/verify_disclosure.py --check

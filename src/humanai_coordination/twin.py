@@ -45,7 +45,7 @@ def _count(record, sku, cutoff, *, baseline=False):
     return household.StockCount(stamp.astimezone(UTC).date(), int(match[1]), additions)
 
 
-def _review(vault, round_, buyer, ids, policy, outcome_ids):
+def _review(vault, round_, buyer, ids, policy, outcome_ids, expected_revision=None):
     if (
         not isinstance(ids, (tuple, list))
         or not 1 <= len(ids) <= household._MAX_TALLIES
@@ -54,6 +54,8 @@ def _review(vault, round_, buyer, ids, policy, outcome_ids):
     ):
         raise ValueError("Select distinct stock note IDs in chronological order.")
     revision = vault.revision()
+    if expected_revision is not None and revision != expected_revision:
+        raise ValueError("The vault changed. Reopen the count picker and review your selection.")
     now = policy.get("now")
     cutoff = datetime.now(UTC) if now is None else datetime.fromtimestamp(now, UTC)
     try:
@@ -108,25 +110,39 @@ def _review(vault, round_, buyer, ids, policy, outcome_ids):
     return report, revision, inventory, local_id, policy
 
 
-def preview(vault, round_, buyer, ids, *, outcome_ids=None, **policy):
+def preview(vault, round_, buyer, ids, *, outcome_ids=None, expected_revision=None, **policy):
     """Read just the selected IDs. Return a local forecast bound to the vault revision."""
-    report, revision, _, _, _ = _review(vault, round_, buyer, ids, policy, outcome_ids)
+    report, revision, _, _, _ = _review(
+        vault, round_, buyer, ids, policy, outcome_ids, expected_revision
+    )
     with vault.guard_revision(revision):
         return report
 
 
-def publish(vault, round_, owner, ids, output, *, confirm, outcome_ids=None, **policy):
+def publish(
+    vault,
+    round_,
+    owner,
+    ids,
+    output,
+    *,
+    confirm,
+    outcome_ids=None,
+    expected_revision=None,
+    **policy,
+):
     """Recheck all grants and publish a minimal need while the revision is locked."""
     output = Path(output)
     _require_new(output)
     report, revision, inventory, local_id, policy = _review(
-        vault, round_, owner.public_key, ids, policy, outcome_ids
+        vault, round_, owner.public_key, ids, policy, outcome_ids, expected_revision
     )
     if not confirm or confirm != report["preview_id"]:
         raise ValueError("Review the current vault and confirm the exact preview ID.")
     with vault.guard_revision(revision):
         message = household.approve_need(round_, owner, inventory, confirm=local_id, **policy)
         _write_message(output, message)
+    return message, revision
 
 
 def main(argv=None):

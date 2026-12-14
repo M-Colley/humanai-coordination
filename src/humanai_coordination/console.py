@@ -115,10 +115,9 @@ class _Owner:
 
     def sign_need(self, confirm):
         if self.source is not None:
-            self.source.publish(
+            return self.source.publish(
                 self.round, self.identity, self.need_path, confirm, self.forecast_options
             )
-            return self.existing_need()
         need = household.approve_need(
             self.round,
             self.identity,
@@ -142,8 +141,10 @@ class _Owner:
                 "extra_pickup_minor": self.forecast_options["extra_pickup_minor"],
                 "minimum_gain_minor": self.forecast_options["minimum_gain_minor"],
             }
-        if self.history_revision is not None and action in {"join", "approve"}:
-            safeguards["send_guard"] = lambda: self.source.guard_history(self.history_revision)
+        if self.source is not None and action in {"join", "approve"}:
+            revision = self.source.decision_revision(need, self.history_revision)
+            if revision is not None:
+                safeguards["send_guard"] = lambda: self.source.guard_history(revision)
         return await buyer.contact(
             self.round, self.identity, route, need, action, confirm=confirm, **safeguards
         )
@@ -334,6 +335,7 @@ class OwnerConsole:
         self.root = root
         self.owner = owner
         self.need = need
+        self.reopened = need is not None
         self.history = None
         self.history_error = None
         self.preview = None
@@ -500,7 +502,7 @@ class OwnerConsole:
             button.bind("<Return>", lambda event: event.widget.invoke())
             self.buttons["outcome"] = button
         self.status.set(
-            "Saved need verified. Refresh its status or explicitly send it."
+            "Saved request verified. Sending it uses the saved terms without checking the original counts."
             if need
             else "Inspect the forecast and sharing details before joining."
         )
@@ -609,6 +611,7 @@ class OwnerConsole:
             return
         self.owner = selected
         self.need = saved
+        self.reopened = saved is not None
         self.history = self.history_error = None
         if saved:
             self._read_saved_history()
@@ -728,7 +731,9 @@ class OwnerConsole:
             self.headline.set("Enter your pickup expenses to check your net saving.")
         elif pickup and saved and phase is None and not acceptable:
             self.headline.set("Your saved price limit may fall short of your net saving target.")
-        if self.history_error:
+        if phase == "withdrawn":
+            self.headline.set("Withdrawal verified. This need is no longer active.")
+        elif self.history_error and (phase is None or phase in _WITHDRAW_PHASES):
             self.headline.set(self.history_error)
         elif lowest is not None:
             note = " (below target)" if lowest < costs[1] else ""
@@ -748,6 +753,11 @@ class OwnerConsole:
             need = self.need["payload"]
             details = [
                 "Saved signed need",
+                *(
+                    ["Reopened file. Original count permissions are not rechecked."]
+                    if self.reopened
+                    else []
+                ),
                 f"Quantity {need['quantity']} units",
                 f"Reference unit price {_price(need['reference_unit_minor'], round_.currency)}",
                 f"Maximum unit price {_price(need['max_unit_minor'], round_.currency)}",
@@ -929,8 +939,14 @@ class OwnerConsole:
         self.handoff = None
         if action == "history_changed":
             self.history = self.preview = None
-            self.history_error = "Pickup history changed. Reopen to review current outcomes."
-            self.status.set("No new decision was sent.")
+            self.history_error = (
+                "Vault history changed. Review current counts and outcomes before sending."
+            )
+            self.status.set(
+                "No new decision was sent. For a fresh request, close this window and use a new filename."
+                if self.summary is None
+                else "No new decision was sent. You can check status or withdraw this need."
+            )
         elif error is not None:
             if action == "decline-pickup":
                 self.preview = None
@@ -955,6 +971,10 @@ class OwnerConsole:
                 if "alternative" in result and not self.handoff_path
                 else _PHASES[result["phase"]]
             )
+            if self.history_error and result["phase"] in _WITHDRAW_PHASES:
+                self.status.set(
+                    "Approval is unavailable. You can withdraw this need or check its status."
+                )
             if self.handoff_path and self._proof:
                 signed = self._proof["payload"]["result"]
                 try:
@@ -981,7 +1001,13 @@ def _parser():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--inventory", type=Path, help="owner-local inventory for a new need")
     source.add_argument("--vault", type=Path, help="encrypted Twin inventory")
-    parser.add_argument("--ids", nargs="+", help="selected stock note IDs in date order")
+    counts = parser.add_mutually_exclusive_group()
+    counts.add_argument("--ids", nargs="+", help="selected stock note IDs in date order")
+    counts.add_argument(
+        "--choose-counts",
+        action="store_true",
+        help="review counts privately in the window for a new need",
+    )
     parser.add_argument(
         "--handoff",
         type=Path,
@@ -1016,11 +1042,15 @@ def _launch(args, stack):
         identity = Identity.load(args.key)
         if identity.public_key not in round_.buyers:
             raise ValueError("Use the buyer's own round and key.")
+        if args.choose_counts and (not args.vault or args.handoff):
+            raise ValueError("Use --choose-counts with --vault for a new need.")
         if args.handoff:
             if not args.vault or round_.pickup is None:
                 raise ValueError("Use --handoff with a Twin vault and pickup round.")
-        elif bool(args.vault) != bool(args.ids):
-            raise ValueError("Use --vault and --ids together.")
+        elif bool(args.vault) != bool(args.ids or args.choose_counts):
+            raise ValueError(
+                "Use --vault and --ids together, or select --vault with --choose-counts."
+            )
         prices = {field: getattr(args, field) for field in _PRICE_FIELDS}
         if args.outcomes is not None:
             if not args.vault or round_.pickup is None:
@@ -1043,6 +1073,10 @@ def _launch(args, stack):
             },
         )
         need = owner.existing_need()
+        if args.choose_counts and need is not None:
+            raise ValueError(
+                "Use a new need file with the count picker. Review saved needs separately."
+            )
         if args.handoff and need is None:
             raise ValueError("Choose your saved pickup need to verify a handoff.")
         if need is None and (
@@ -1070,6 +1104,13 @@ def _launch(args, stack):
                 raise
             finally:
                 del password
+            if args.choose_counts:
+                from .stock_picker import choose_counts
+
+                source = choose_counts(root, source, round_.sku)
+                if source is None:
+                    root.destroy()
+                    return 0
             owner = replace(owner, source=source)
             root.deiconify()
         OwnerConsole(root, owner, need, handoff_path=args.handoff)

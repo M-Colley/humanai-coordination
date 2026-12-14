@@ -4,6 +4,20 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Start from a private stock count
+
+Try the workflow from this checkout with [uv](https://docs.astral.sh/uv/), Python 3.12, Tk and a graphical display. The example uses a disposable encrypted vault. All agents run on this computer.
+
+```sh
+uv run --python 3.12 --locked --group twin humanai-practice --pickup --twin --pool --choose-counts
+```
+
+Choose **Scan counts**, **Select all** and **Use selected counts**. The household used four diapers per day and has 12 left. The forecast suggests 24 more. You can inspect the request, decline to join, compare pickup offers, veto an expense, approve the selected proposal and record what you received. [Step-by-step decisions and setup for your own vault](docs/twin.md)
+
+![Four owner-approved stock notes selected in the local count picker](docs/stock-picker.png)
+
+The optional scan reads encrypted pages locally. The picker shows only matching stock notes approved for recall. You can still choose specific IDs without scanning the whole vault. When a vault changes between selection and transmission, the window blocks a new decision from that selection. A saved signed file has its own lifetime. Reopening it separately cannot recover the original stock permissions.
+
 ## Share a pickup expense before approving the order
 
 Three households need 72 diapers. The shop may hand over six fewer. If everyone pays 30p toward the trip, one household can lose 6p. The agents propose shares of 30p, 18p and 42p. Under the example's assumptions each household keeps at least 6p. Enter your own additional expenses and decide whether to approve the offer.
@@ -24,6 +38,14 @@ uv run --locked --group twin python -m humanai_coordination.outcome_cli practice
 Choose **Review enrollment** and **Enroll**. Then choose **Review count** and decide whether to submit a masked contribution. The coordinator compares three household reports with the store's signed count of 66. Add `--discrepancy` to simulate a missing unit. The practice uses local temporary data. [Try both outcomes and inspect what the group could infer](docs/counts.md).
 
 ![The owner reviews a private household count before choosing whether to share a masked value.](docs/group-review.png)
+
+## Exchange signed messages through Agent2Agent
+
+```sh
+uv run --locked --group a2a python scripts/verify_a2a_pickup.py --check
+```
+
+The supplier receives a signed aggregate and returns a quote. A missing approval blocks the group reservation. The experiment then completes all three decisions, verifies the supplier receipt and retries the same reservation after reopening the inventory. [Wire format, assumptions and measurements](docs/a2a.md)
 
 ## Connect a supplier to store inventory
 
