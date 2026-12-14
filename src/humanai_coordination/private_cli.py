@@ -1,4 +1,4 @@
-"""Run a fixed group negotiation using signed files in separate exchange directories."""
+"""Negotiate a pickup using signed files or a private TLS relay."""
 
 import argparse
 import getpass
@@ -6,7 +6,7 @@ import json
 import sqlite3
 import sys
 import warnings
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from itertools import combinations
 from pathlib import Path
@@ -56,11 +56,12 @@ class Exchange:
             raise ValueError("That message must stay private.")
         return self.path / f"{kind}.{market._key(key)}.json"
 
-    def send(self, message):
-        row = verify_message(message)
-        if row["round_id"] != self.round.round_id:
-            raise ValueError("Wrong round for this exchange.")
-        _repeat_exact(self._file(row["kind"], row["sender"]), row)
+    def send(self, message, *, send_guard=nullcontext):
+        with send_guard():
+            row = verify_message(message() if callable(message) else message)
+            if row["round_id"] != self.round.round_id:
+                raise ValueError("Wrong round for this exchange.")
+            _repeat_exact(self._file(row["kind"], row["sender"]), row)
 
     def wait(self, kinds, key, *, closed_ok=False):
         end = monotonic() + self.timeout
@@ -90,15 +91,31 @@ class Exchange:
 def _shop(args, role, key):
     path = args.store / market._key(key)
     path.mkdir(exist_ok=True, mode=0o700)
-    if path.resolve().parent != args.store.resolve():
+    if path.is_symlink() or path.resolve() != args.store.resolve() / key:
         raise ValueError("Keep supplier messages within the store exchange.")
     return Exchange(path, role, args.timeout, store=True)
+
+
+def _exchange(args, role, owner, *, store=False):
+    if args.relay or args.invite:
+        from .private_client import RelayExchange
+        from .transport import Endpoint
+
+        endpoint = (
+            args.endpoint
+            if args.invite
+            else Endpoint.from_dict(_configuration(args.relay), args.relay.parent)
+        )
+        return RelayExchange(role, owner, endpoint, args.timeout, store=store)
+    if store:
+        return _shop(args, role, owner.public_key)
+    return Exchange(args.board, role, args.timeout)
 
 
 def _supplier(args, role, owner):
     if role.buyers or role.pool or owner.public_key not in role.suppliers:
         raise ValueError("Use the supplier's invitation and matching key.")
-    shop = _shop(args, role, owner.public_key)
+    shop = _exchange(args, role, owner, store=True)
     if args.recover_receipt:
         order = shop.read("reservation", role.coordinator, closed_ok=True)
         receipt = ledger.recover_receipt(role, owner.public_key, order, args.ledger)
@@ -227,7 +244,7 @@ def _collect(args, role, owner, case):
     stored, need, proposal, approval = private_case.decision(case)
     if stored != role or role.buyers != (owner.public_key,):
         raise ValueError("Use the invitation and key matching this encrypted decision.")
-    board = Exchange(args.board, role, args.timeout)
+    board = _exchange(args, role, owner)
     terms = market.review(role, need, proposal)
     order = board.read("reservation", role.coordinator, closed_ok=True)
     receipt = board.read("receipt", terms["supplier"], closed_ok=True)
@@ -297,7 +314,7 @@ def _owner(args, role, owner):
 
     if role.buyers != (owner.public_key,):
         raise ValueError("Use the invitation that names only your own buyer key.")
-    board = Exchange(args.board, role, args.timeout)
+    board = _exchange(args, role, owner)
     options = _settings(args.policy)
     password = _unlock(args)
     with ExitStack() as stack:
@@ -350,8 +367,7 @@ def _owner(args, role, owner):
                 yield
 
         def publish(envelope):
-            with outstanding():
-                board.send(envelope)
+            board.send(envelope, send_guard=outstanding)
 
         publish(ticket.enrollment)
         publish(ticket.contribute(board.households("demand-enrollment"), report["quantity"]))
@@ -411,7 +427,8 @@ def _owner(args, role, owner):
                 "observed_disclosure": observed,
             },
         )
-        with outstanding():
+
+        def approve():
             decision = market.approve(
                 role, owner, need, offer, confirm=terms["proposal_id"], **costs
             )
@@ -419,7 +436,9 @@ def _owner(args, role, owner):
 
             private_case.prepare(case, role, need, offer, decision)
             role.require_open()
-            board.send(decision)
+            return decision
+
+        publish(approve)
         return _collect(args, role, owner, case)
 
 
@@ -432,7 +451,7 @@ def _validate(args, role):
         or (args.command != "supplier" and not role.pool)
     ):
         raise ValueError("Use three or more pinned households and one shared pickup.")
-    channels = [getattr(args, k).resolve() for k in ("board", "store") if hasattr(args, k)]
+    channels = [getattr(args, k).resolve() for k in ("board", "store") if getattr(args, k, None)]
     private = [
         getattr(args, k).resolve()
         for k in (
@@ -457,25 +476,61 @@ def _validate(args, role):
         raise ValueError("Separate the household board from the store exchange.")
 
 
+def _invitation(args, owner):
+    if getattr(args, "invite", None):
+        from .private_invite import inspect
+
+        if (
+            args.round
+            or getattr(args, "comparison_minor", None) is not None
+            or not args.coordinator
+        ):
+            raise ValueError(
+                "Use the signed invitation with the independently verified --coordinator key and no term overrides."
+            )
+        invitation = inspect(_message(args.invite), args.coordinator, owner.public_key)
+        role = invitation.role
+        if (args.command == "supplier") != (owner.public_key in role.suppliers):
+            raise ValueError("Choose the role named in the signed invitation.")
+        args.endpoint = invitation.endpoint
+        args.comparison_minor = invitation.comparison
+        return role
+    if not args.round or getattr(args, "coordinator", None):
+        raise ValueError("Choose a round file or a signed invitation with its coordinator key.")
+    if args.command == "owner" and args.comparison_minor is None:
+        raise ValueError("Set the shared comparison price.")
+    return market.Round.from_dict(_configuration(args.round))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("owner", "coordinator", "supplier", "recover"):
         p = commands.add_parser(name)
-        for field in ("round", "key"):
-            p.add_argument("--" + field, required=True, type=Path)
+        p.add_argument("--key", required=True, type=Path)
+        p.add_argument("--round", required=name == "coordinator", type=Path)
         p.add_argument("--timeout", type=int, default=300, help="Maximum seconds per wait")
-        if name != "supplier":
+        if name == "coordinator":
             p.add_argument("--board", required=True, type=Path)
-        if name in ("supplier", "coordinator"):
             p.add_argument("--store", required=True, type=Path)
+        else:
+            channel = p.add_mutually_exclusive_group(required=True)
+            channel.add_argument(
+                "--invite", type=Path, help="Signed invitation with pinned endpoint and terms"
+            )
+            p.add_argument("--coordinator", help="Independently verified public key for --invite")
+            channel.add_argument("--store" if name == "supplier" else "--board", type=Path)
+            channel.add_argument(
+                "--relay", type=Path, help="Pinned TLS endpoint JSON on this device"
+            )
+        if name in ("supplier", "coordinator"):
             p.add_argument(
                 "--recover-receipt",
                 action="store_true",
                 help="Republish an existing receipt without placing a new order",
             )
         if name in ("owner", "coordinator"):
-            p.add_argument("--comparison-minor", required=name == "owner", type=int)
+            p.add_argument("--comparison-minor", type=int)
         if name in ("owner", "recover"):
             p.add_argument("--evidence", required=True, type=Path)
             p.add_argument(
@@ -498,7 +553,8 @@ def main(argv=None):
             p.add_argument("--ledger", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        role = market.Round.from_dict(_configuration(args.round))
+        identity = Identity.load(args.key)
+        role = _invitation(args, identity)
         _validate(args, role)
         handler = {
             "owner": _owner,
@@ -506,7 +562,7 @@ def main(argv=None):
             "coordinator": _coordinate,
             "recover": _recover,
         }[args.command]
-        report = handler(args, role, Identity.load(args.key))
+        report = handler(args, role, identity)
         print(json.dumps(report, indent=2, allow_nan=False))
     except ImportError:
         print("Install the Twin dependency group for local stock notes.", file=sys.stderr)

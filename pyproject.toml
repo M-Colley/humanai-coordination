@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "humanai-coordination"
-version = "0.10.0"
+version = "0.11.0"
 description = "Owner-authorized coordination between personal agents and supplier agents"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -34,6 +34,8 @@ twin = [
 
 [project.scripts]
 humanai-private = "humanai_coordination.private_cli:main"
+humanai-invite = "humanai_coordination.private_invite:main"
+humanai-relay = "humanai_coordination.private_relay:main"
 humanai-practice = "humanai_coordination.practice:main"
 humanai-outcome = "humanai_coordination.outcome_cli:main"
 humanai-stock = "humanai_coordination.twin:main"
