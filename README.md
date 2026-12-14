@@ -1,0 +1,123 @@
+# HumanAI Coordination
+
+HumanAI Coordination pools buyer needs and checks whether the proposed group price fits each owner's limit. Each buyer verifies the supplier's signed offer and explicitly approves their own terms. The supplier can then record a local stock reservation and issue a signed receipt. The workflow supports experiments on owner consent, information disclosure, and coordination between personal agents.
+
+This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
+
+## Run a synthetic round
+
+Use Python 3.11 or newer with [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync --locked
+uv run --locked humanai-coordinate demo
+```
+
+The synthetic round uses a temporary directory and removes its files after reporting results. Its prices, stock, and agents are invented. To keep the inventory ledger, pass a new directory such as `demo synthetic-round`.
+
+The separate-process rehearsal launches independent buyer, coordinator and supplier commands and transfers only the files each recipient needs. It checks owner approval, supplier disclosure, and reservation retries.
+
+```sh
+uv run --locked python scripts/verify_agent_exchange.py --check
+```
+
+## Set up a round
+
+Generate a separate identity for each role you control. Exchange each public key through an authenticated channel. Keep the private key file in the owner's local private storage. A command can sign only for a key assigned to its role.
+
+```sh
+uv run humanai-coordinate keygen buyer-a.key
+```
+
+The command prints the lowercase hexadecimal public key. Agree on the round terms and keys with the participants. This example shows the coordinator's view for two buyers and two suppliers. Replace every key placeholder with the corresponding key and set an agreed expiry as a Unix timestamp in seconds.
+
+```json
+{
+  "round_id": "drawing-paper-01",
+  "sku": "drawing-paper-a4",
+  "region": "gb",
+  "currency": "GBP",
+  "expires_at": 1893456000,
+  "coordinator": "COORDINATOR_PUBLIC_KEY",
+  "buyers": ["BUYER_A_PUBLIC_KEY", "BUYER_B_PUBLIC_KEY"],
+  "suppliers": ["SUPPLIER_A_PUBLIC_KEY", "SUPPLIER_B_PUBLIC_KEY"]
+}
+```
+
+Create a separate round file for each role. Keep the same round terms, coordinator key, and supplier keys in each file. The coordinator lists the participating buyer keys. Each buyer's file lists only their own key in `buyers`. Each supplier's file uses `"buyers": []`.
+
+Each supplier prepares their own private supply policy. Prices are integers in minor currency units. For GBP, 420 represents £4.20. Use the agreed all-in unit price at each quantity tier.
+
+```json
+{
+  "sku": "drawing-paper-a4",
+  "region": "gb",
+  "currency": "GBP",
+  "stock": 24,
+  "unit_cost_minor": 330,
+  "minimum_margin_minor": 40,
+  "tiers": [
+    {"minimum_quantity": 2, "unit_minor": 460},
+    {"minimum_quantity": 6, "unit_minor": 420}
+  ]
+}
+```
+
+## Exchange messages and review terms
+
+The examples use role-specific round files and names for messages that each role creates or receives. Run each command with that role's key and the files it received. Use a fresh output path for each message.
+
+1. Each buyer sends one signed need to the coordinator over a private channel. The reference price is the buyer's own estimate of what they would pay individually. The price cap must be below that reference.
+
+   ```sh
+   uv run humanai-coordinate need --round buyer-a-round.json --key buyer-a.key --quantity 3 --reference-unit-minor 520 --max-unit-minor 440 --output buyer-a-need.json
+   ```
+
+2. The coordinator signs an aggregate request using the opted-in needs and sends it to the pinned suppliers. Each supplier quotes from their own supply policy and returns the signed quote to the coordinator.
+
+   ```sh
+   uv run humanai-coordinate request --round coordinator-round.json --key coordinator.key --needs buyer-a-need.json buyer-b-need.json --output request.json
+   uv run humanai-coordinate quote --round supplier-a-round.json --key supplier-a.key --request request.json --supply supplier-a-supply.json --output supplier-a-quote.json
+   ```
+
+3. The coordinator compares the submitted quotes and selects the lowest complete quote that fits every participating buyer's cap. The output directory contains one proposal per buyer, named by the recipient's public key. Send each buyer their own file privately. Rename the received proposal to `buyer-a-proposal.json` for the next example.
+
+   ```sh
+   uv run humanai-coordinate propose --round coordinator-round.json --key coordinator.key --needs buyer-a-need.json buyer-b-need.json --request request.json --quotes supplier-a-quote.json supplier-b-quote.json --output proposals
+   ```
+
+4. Each buyer reviews their quantity, unit price, total, and estimated savings. To approve, supply the exact proposal ID printed by `review` and send the signed approval to the coordinator. A buyer can also send a signed withdrawal. A withdrawal received before finalization requires the coordinator to obtain a new quote for the remaining group.
+
+   ```sh
+   uv run humanai-coordinate review --round buyer-a-round.json --need buyer-a-need.json --proposal buyer-a-proposal.json
+   uv run humanai-coordinate approve --round buyer-a-round.json --key buyer-a.key --need buyer-a-need.json --proposal buyer-a-proposal.json --confirm REVIEWED_PROPOSAL_ID --output buyer-a-approval.json
+   ```
+
+5. After all participating buyers approve the same quote, the coordinator sends a signed reservation request to the selected supplier. The supplier checks its original request and quote, records the reservation in its own local inventory ledger, and returns the signed receipt. The coordinator verifies the receipt against the reservation. Any purchase or payment requires a separate owner action.
+
+   ```sh
+   uv run humanai-coordinate finalize --round coordinator-round.json --key coordinator.key --needs buyer-a-need.json buyer-b-need.json --proposals buyer-a-proposal.json buyer-b-proposal.json --decisions buyer-a-approval.json buyer-b-approval.json --output reservation.json
+   uv run humanai-coordinate reserve --round supplier-a-round.json --key supplier-a.key --request request.json --quote supplier-a-quote.json --reservation reservation.json --supply supplier-a-supply.json --ledger supplier-a-inventory.sqlite --output receipt.json
+   uv run humanai-coordinate verify-receipt --round coordinator-round.json --reservation reservation.json --receipt receipt.json
+   ```
+
+## Information and trust
+
+| Message or file | Intended access |
+| --- | --- |
+| Round configuration | Each role receives shared terms and the public keys it needs. |
+| Individual needs | The buyer and coordinator hold the quantity, reference price, and cap. |
+| Aggregate request | Suppliers receive the item, region, currency, deadline, and total quantity. |
+| Supply policies | Each supplier keeps private costs, margin, stock, and its tier schedule locally. |
+| Quote | The coordinator receives the supplier's all-in unit price and request reference. |
+| Proposal | Each buyer receives their own terms and the signed request and selected quote needed to verify them. |
+| Approval or withdrawal | The coordinator receives a signed reference to the relevant proposal or need. |
+| Reservation and receipt | The selected supplier receives the coordinator's signed attestation. The resulting receipt identifies the aggregate reservation. |
+
+Signatures authenticate the sender and bind the message contents. Use private delivery and protected local storage for files addressed to a specific role. File contents remain readable to anyone with access. Small groups and outside information can reveal individual quantities from an aggregate, including to other participants.
+
+Buyers trust the coordinator to include received withdrawals and disclose the quotes fairly. The supplier trusts the coordinator's attestation that every participating buyer approved. The supplier verifies the signed reservation against its own quote. The coordinator holds the underlying approvals. A signed withdrawal affects matching decisions when the coordinator receives it.
+
+```sh
+uv run humanai-coordinate withdraw --round buyer-a-round.json --key buyer-a.key --need buyer-a-need.json --output buyer-a-withdrawal.json
+```

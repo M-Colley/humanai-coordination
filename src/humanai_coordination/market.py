@@ -1,0 +1,421 @@
+"""Pool a common need, compare offers, and verify all owner approvals."""
+
+from dataclasses import dataclass
+from re import fullmatch
+from time import time
+
+from .messages import Identity, message_id, verify_message
+
+_SLUG = r"[a-z0-9][a-z0-9._-]{0,63}"
+_PUBLIC_KEY = r"[0-9a-f]{64}"
+_MAX_UNITS = 10_000
+_MAX_UNIT_MINOR = 10_000_000
+
+
+def _integer(value, low, high, label):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"Choose a supported {label}.")
+    return value
+
+
+def _shape(payload, *keys):
+    if not isinstance(payload, dict) or set(payload) != set(keys):
+        raise ValueError("Unexpected message or configuration fields.")
+    return payload
+
+
+def _slug(value, label):
+    if not isinstance(value, str) or fullmatch(_SLUG, value) is None:
+        raise ValueError(f"Use a short lowercase identifier for the {label}.")
+    return value
+
+
+def _key(value):
+    if not isinstance(value, str) or fullmatch(_PUBLIC_KEY, value) is None:
+        raise ValueError("A peer requires its pinned Ed25519 public key.")
+    return value
+
+
+@dataclass(frozen=True)
+class Round:
+    round_id: str
+    sku: str
+    region: str
+    currency: str
+    expires_at: int
+    coordinator: str
+    buyers: tuple[str, ...]
+    suppliers: tuple[str, ...]
+
+    def __post_init__(self):
+        for label in ("round_id", "sku", "region"):
+            _slug(getattr(self, label), label)
+        if not isinstance(self.currency, str) or fullmatch(r"[A-Z]{3}", self.currency) is None:
+            raise ValueError("Use a three-letter uppercase currency code.")
+        _integer(self.expires_at, 1, 2**53 - 1, "round deadline")
+        if not isinstance(self.buyers, tuple) or len(self.buyers) > 100:
+            raise ValueError("Pin up to 100 buyer agents for this role.")
+        if not isinstance(self.suppliers, tuple) or not 1 <= len(self.suppliers) <= 20:
+            raise ValueError("Pin one to 20 supplier agents.")
+        peers = (_key(self.coordinator), *map(_key, self.buyers), *map(_key, self.suppliers))
+        if len(set(peers)) != len(peers):
+            raise ValueError("Each participant and role needs a distinct key.")
+
+    @classmethod
+    def from_dict(cls, data):
+        _shape(
+            data,
+            "round_id",
+            "sku",
+            "region",
+            "currency",
+            "expires_at",
+            "coordinator",
+            "buyers",
+            "suppliers",
+        )
+        if not all(isinstance(data[k], list) for k in ("buyers", "suppliers")):
+            raise ValueError("Supply lists of buyer and supplier public keys.")
+        return cls(
+            **{**data, "buyers": tuple(data["buyers"]), "suppliers": tuple(data["suppliers"])}
+        )
+
+    @property
+    def terms(self):
+        return {
+            "sku": self.sku,
+            "region": self.region,
+            "currency": self.currency,
+            "expires_at": self.expires_at,
+        }
+
+    def require_open(self, now=None):
+        if (time() if now is None else now) >= self.expires_at:
+            raise ValueError("This coordination round has expired.")
+
+
+@dataclass(frozen=True)
+class Supply:
+    sku: str
+    region: str
+    currency: str
+    stock: int
+    unit_cost_minor: int
+    minimum_margin_minor: int
+    tiers: tuple[tuple[int, int], ...]
+
+    @classmethod
+    def from_dict(cls, data):
+        _shape(
+            data,
+            "sku",
+            "region",
+            "currency",
+            "stock",
+            "unit_cost_minor",
+            "minimum_margin_minor",
+            "tiers",
+        )
+        rows = data["tiers"]
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 20:
+            raise ValueError("Supply one to 20 volume price tiers.")
+        tiers = []
+        for row in rows:
+            _shape(row, "minimum_quantity", "unit_minor")
+            tiers.append((row["minimum_quantity"], row["unit_minor"]))
+        return cls(**{**data, "tiers": tuple(tiers)})
+
+    def __post_init__(self):
+        _slug(self.sku, "supplier item")
+        _slug(self.region, "supplier region")
+        if not isinstance(self.currency, str) or fullmatch(r"[A-Z]{3}", self.currency) is None:
+            raise ValueError("Use a three-letter uppercase currency code.")
+        _integer(self.stock, 1, _MAX_UNITS, "stock")
+        _integer(self.unit_cost_minor, 0, _MAX_UNIT_MINOR, "unit cost")
+        _integer(self.minimum_margin_minor, 1, _MAX_UNIT_MINOR, "minimum unit margin")
+        if not 1 <= len(self.tiers) <= 20:
+            raise ValueError("Supply one to 20 volume price tiers.")
+        previous_quantity = 0
+        previous_price = _MAX_UNIT_MINOR
+        for quantity, price in self.tiers:
+            _integer(quantity, previous_quantity + 1, self.stock, "tier quantity")
+            _integer(
+                price,
+                self.unit_cost_minor + self.minimum_margin_minor,
+                previous_price,
+                "tier price",
+            )
+            previous_quantity, previous_price = quantity, price
+
+    def price(self, round_, units):
+        if (self.sku, self.region, self.currency) != (round_.sku, round_.region, round_.currency):
+            raise ValueError("The supplier policy covers a different item, region, or currency.")
+        if not self.tiers[0][0] <= units <= self.stock:
+            raise ValueError("The requested quantity is outside the supplier's offer.")
+        return next(price for minimum, price in reversed(self.tiers) if units >= minimum)
+
+
+def _read(round_, message, kind, senders, recipient):
+    envelope = verify_message(message, expected_recipient=recipient)
+    if (
+        envelope["sender"] not in senders
+        or envelope["recipient"] != recipient
+        or envelope["kind"] != kind
+        or envelope["round_id"] != round_.round_id
+    ):
+        raise ValueError(f"Expected an authorized {kind} for this round and recipient.")
+    return envelope["payload"]
+
+
+def _sign(round_, owner: Identity, peers, kind, payload, recipient=None):
+    if owner.public_key not in peers:
+        raise ValueError(f"This identity cannot sign a {kind} for this round.")
+    return owner.sign(kind, round_.round_id, payload, recipient=recipient)
+
+
+def _need(payload):
+    _shape(payload, "quantity", "reference_unit_minor", "max_unit_minor")
+    _integer(payload["quantity"], 1, _MAX_UNITS, "requested quantity")
+    reference = _integer(payload["reference_unit_minor"], 2, _MAX_UNIT_MINOR, "reference price")
+    _integer(payload["max_unit_minor"], 1, reference - 1, "price cap below the reference price")
+    return payload
+
+
+def need(round_, owner, *, quantity, reference_unit_minor, max_unit_minor, now=None):
+    round_.require_open(now)
+    payload = _need(
+        {
+            "quantity": quantity,
+            "reference_unit_minor": reference_unit_minor,
+            "max_unit_minor": max_unit_minor,
+        }
+    )
+    return _sign(round_, owner, round_.buyers, "need", payload, round_.coordinator)
+
+
+def _needs(round_, messages):
+    result = {}
+    for message in messages:
+        payload = _need(_read(round_, message, "need", round_.buyers, round_.coordinator))
+        sender = message["sender"]
+        if sender in result:
+            raise ValueError("Supply exactly one need per buyer.")
+        result[sender] = payload
+    if len(result) < 2:
+        raise ValueError("At least two buyers must opt into an aggregate request.")
+    _integer(sum(need["quantity"] for need in result.values()), 2, _MAX_UNITS, "group quantity")
+    return result
+
+
+def _aggregate(round_, needs):
+    return {**round_.terms, "quantity": sum(need["quantity"] for need in needs.values())}
+
+
+def request(round_, coordinator, messages, *, now=None):
+    round_.require_open(now)
+    return _sign(
+        round_,
+        coordinator,
+        (round_.coordinator,),
+        "request",
+        _aggregate(round_, _needs(round_, messages)),
+    )
+
+
+def _request(round_, request_message):
+    payload = _read(round_, request_message, "request", (round_.coordinator,), None)
+    _shape(payload, *round_.terms, "quantity")
+    if any(payload[key] != value for key, value in round_.terms.items()):
+        raise ValueError("The request's published terms differ from the agreed round.")
+    _integer(payload["quantity"], 2, _MAX_UNITS, "group quantity")
+    return payload
+
+
+def quote(round_, supplier, request_message, supply, *, now=None):
+    round_.require_open(now)
+    scope = _request(round_, request_message)
+    payload = {
+        **scope,
+        "request_id": message_id(request_message),
+        "unit_minor": supply.price(round_, scope["quantity"]),
+    }
+    return _sign(round_, supplier, round_.suppliers, "quote", payload, round_.coordinator)
+
+
+def _quote(round_, request_message, quote_message):
+    scope = _request(round_, request_message)
+    payload = _read(round_, quote_message, "quote", round_.suppliers, round_.coordinator)
+    _shape(payload, *scope, "request_id", "unit_minor")
+    if any(payload[key] != value for key, value in scope.items()) or payload[
+        "request_id"
+    ] != message_id(request_message):
+        raise ValueError("The quote belongs to a different aggregate request.")
+    _integer(payload["unit_minor"], 1, _MAX_UNIT_MINOR, "all-in quoted unit price")
+    return payload
+
+
+def _review_payload(need_message_id, buyer_need, request_message, quote_message, quote_payload):
+    unit = quote_payload["unit_minor"]
+    if unit > buyer_need["max_unit_minor"]:
+        raise ValueError("The quote exceeds a participating buyer's approved price cap.")
+    quantity = buyer_need["quantity"]
+    return {
+        "need_id": need_message_id,
+        "quantity": quantity,
+        "unit_minor": unit,
+        "total_minor": quantity * unit,
+        "savings_minor": quantity * (buyer_need["reference_unit_minor"] - unit),
+        "request": request_message,
+        "quote": quote_message,
+    }
+
+
+def propose(round_, coordinator, needs, request_message, quotes, *, now=None):
+    """Return one same-price offer per buyer after choosing the lowest valid complete quote."""
+    round_.require_open(now)
+    messages = list(needs)
+    cohort = _needs(round_, messages)
+    if _request(round_, request_message) != _aggregate(round_, cohort):
+        raise ValueError("The signed needs differ from the aggregate request.")
+    cap = min(p["max_unit_minor"] for p in cohort.values())
+    offers = {}
+    for candidate in quotes:
+        terms = _quote(round_, request_message, candidate)
+        supplier = candidate["sender"]
+        if supplier in offers:
+            raise ValueError("Supply exactly one quote per supplier.")
+        offers[supplier] = (terms["unit_minor"], candidate, terms)
+    feasible = [
+        (unit, sender, signed, terms)
+        for sender, (unit, signed, terms) in offers.items()
+        if unit <= cap
+    ]
+    if not feasible:
+        raise ValueError("No supplier quote fits every participating buyer's price cap.")
+    _, _, winner, terms = min(feasible, key=lambda offer: offer[:2])
+    return [
+        _sign(
+            round_,
+            coordinator,
+            (round_.coordinator,),
+            "proposal",
+            _review_payload(
+                message_id(message), cohort[message["sender"]], request_message, winner, terms
+            ),
+            message["sender"],
+        )
+        for message in messages
+    ]
+
+
+def review(round_, own_need, proposal):
+    """Verify the signed supplier terms against this buyer's original limits."""
+    terms = _need(_read(round_, own_need, "need", round_.buyers, round_.coordinator))
+    buyer = own_need["sender"]
+    payload = _read(round_, proposal, "proposal", (round_.coordinator,), buyer)
+    _shape(
+        payload,
+        "need_id",
+        "quantity",
+        "unit_minor",
+        "total_minor",
+        "savings_minor",
+        "request",
+        "quote",
+    )
+    signed_request, signed_quote = payload["request"], payload["quote"]
+    quote_payload = _quote(round_, signed_request, signed_quote)
+    if quote_payload["quantity"] < terms["quantity"]:
+        raise ValueError("The supplier quotes fewer units than this buyer requested.")
+    if payload != _review_payload(
+        message_id(own_need), terms, signed_request, signed_quote, quote_payload
+    ):
+        raise ValueError("The proposal does not reflect this buyer's need and supplier quote.")
+    return {
+        "proposal_id": message_id(proposal),
+        "supplier": signed_quote["sender"],
+        "quantity": payload["quantity"],
+        "unit_minor": payload["unit_minor"],
+        "total_minor": payload["total_minor"],
+        "savings_minor": payload["savings_minor"],
+        **round_.terms,
+    }
+
+
+def approve(round_, owner, own_need, proposal, *, confirm, now=None):
+    round_.require_open(now)
+    detail = review(round_, own_need, proposal)
+    if owner.public_key != own_need["sender"] or confirm != detail["proposal_id"]:
+        raise ValueError("Approve the exact reviewed proposal with this buyer's identity.")
+    return _sign(
+        round_, owner, round_.buyers, "approval", {"proposal_id": confirm}, round_.coordinator
+    )
+
+
+def withdraw(round_, owner, own_need, *, now=None):
+    round_.require_open(now)
+    _need(_read(round_, own_need, "need", round_.buyers, round_.coordinator))
+    if owner.public_key != own_need["sender"]:
+        raise ValueError("Only the buyer who signed this need can withdraw it.")
+    return _sign(
+        round_,
+        owner,
+        round_.buyers,
+        "withdrawal",
+        {"need_id": message_id(own_need)},
+        round_.coordinator,
+    )
+
+
+def finalize(round_, coordinator, needs, proposals, decisions, *, now=None):
+    """Attest that every buyer accepted the same aggregate quote."""
+    round_.require_open(now)
+    messages = list(needs)
+    buyers = _needs(round_, messages)
+    by_sender = {}
+    for proposal in proposals:
+        recipient = proposal.get("recipient")
+        if recipient not in buyers or recipient in by_sender:
+            raise ValueError("Supply one proposal for each participating buyer.")
+        by_sender[recipient] = proposal
+    approvals = {}
+    for decision in decisions:
+        kind = decision.get("kind")
+        if kind == "withdrawal":
+            withdrawal = _read(round_, decision, "withdrawal", tuple(buyers), round_.coordinator)
+            _shape(withdrawal, "need_id")
+            if any(
+                message["sender"] == decision["sender"]
+                and message_id(message) == withdrawal["need_id"]
+                for message in messages
+            ):
+                raise ValueError("A buyer withdrew. Request a new quote for the remaining group.")
+            raise ValueError("The withdrawal does not identify a participating need.")
+        payload = _read(round_, decision, "approval", tuple(buyers), round_.coordinator)
+        _shape(payload, "proposal_id")
+        if decision["sender"] in approvals:
+            raise ValueError("Supply one approval per participating buyer.")
+        approvals[decision["sender"]] = payload["proposal_id"]
+    if set(by_sender) != set(buyers) or set(approvals) != set(buyers):
+        raise ValueError("Every participating buyer must approve before a reservation request.")
+    agreements = set()
+    for message in messages:
+        buyer = message["sender"]
+        reviewed = review(round_, message, by_sender[buyer])
+        if reviewed["proposal_id"] != approvals[buyer]:
+            raise ValueError("A buyer approved a different proposal.")
+        content = by_sender[buyer]["payload"]
+        agreements.add((message_id(content["request"]), message_id(content["quote"])))
+    if len(agreements) != 1:
+        raise ValueError("All buyers must approve the same supplier quote.")
+    if _request(round_, content["request"]) != _aggregate(round_, buyers):
+        raise ValueError("The approvals do not match the requested group quantity.")
+    request_id, quote_id = agreements.pop()
+    supplier = content["quote"]["sender"]
+    payload = {
+        **_aggregate(round_, buyers),
+        "request_id": request_id,
+        "quote_id": quote_id,
+        "unit_minor": content["unit_minor"],
+    }
+    return _sign(round_, coordinator, (round_.coordinator,), "reservation", payload, supplier)
