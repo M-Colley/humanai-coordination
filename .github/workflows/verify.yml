@@ -33,4 +33,6 @@ jobs:
       - run: uv run --locked python scripts/verify_live.py --check
       - run: uv run --locked --group twin python scripts/verify_live.py --check --twin
       - run: uv run --locked --group twin python scripts/verify_pickup.py --check
+      - run: uv run --locked --group twin python scripts/verify_followup.py --check
+      - run: uv run --locked python scripts/evaluate_pickup_history.py --check
       - run: uv build

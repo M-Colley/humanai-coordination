@@ -11,7 +11,7 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
 
-from . import buyer, household, market
+from . import buyer, experience, household, market
 from .cli import _configuration, _message, _write_message
 from .messages import Identity, message_id
 from .transport import Endpoint
@@ -27,6 +27,10 @@ _PHASES = {
     "expired": "The round expired.",
     "withdrawn": "The coordinator acknowledged your signed withdrawal.",
     "opted_out": "You declined the shared pickup. The coordinator closed the revised round.",
+}
+_CLOSED_HEADINGS = {
+    "expired": "Round expired. No stock reserved.",
+    "declined": "Supplier declined. No stock reserved.",
 }
 _WITHDRAW_PHASES = {"collecting", "awaiting_quotes", "review"}
 _PRICE_FIELDS = ("target_days", "pack_size", "reference_unit_minor", "max_unit_minor")
@@ -81,6 +85,12 @@ class _Owner:
             forecast_options=options,
         )
 
+    def pickup_history(self, need):
+        identifiers = self.forecast_options.get("outcome_ids")
+        if identifiers is not None:
+            return self.source.history(self.round, need, identifiers)
+        return None
+
     def existing_need(self):
         if not os.path.lexists(self.need_path):
             return None
@@ -118,10 +128,12 @@ class _Owner:
         return need
 
     def contact(self, need, action, confirm):
-        summary, _ = asyncio.run(
+        return self.contact_with_proof(need, action, confirm)[0]
+
+    def contact_with_proof(self, need, action, confirm):
+        return asyncio.run(
             buyer.contact(self.round, self.identity, self.route, need, action, confirm=confirm)
         )
-        return summary
 
 
 def _deadline(timestamp):
@@ -138,6 +150,8 @@ def _price(amount, currency):
 
 
 def _headline(summary, need, preview, currency, costs=None):
+    if summary and summary["phase"] in _CLOSED_HEADINGS:
+        return _CLOSED_HEADINGS[summary["phase"]]
     if summary and summary.get("terms") is not None:
         terms = summary["terms"]
         price, total, savings = (
@@ -151,7 +165,7 @@ def _headline(summary, need, preview, currency, costs=None):
             benefit = _price(net, currency)
             return (
                 f"{heading}  |  {terms['quantity']} units  |  {price} each\n"
-                f"Order {total}  |  Extra pickup {_price(extra, currency)}  |  Net saving {benefit}"
+                f"Order {total}  |  Extra pickup {_price(extra, currency)}  |  Net saving {benefit} (estimate)"
                 + ("\nBelow your minimum gain" if net < minimum else "")
             )
         return (
@@ -162,6 +176,13 @@ def _headline(summary, need, preview, currency, costs=None):
         units = need["payload"]["quantity"]
         return f"Your saved need  |  {units} units"
     if preview is not None and preview["quantity"] is not None:
+        if preview.get("status") == "history_conflict":
+            return "A previous pickup would miss your target. No request will be signed."
+        if history := preview.get("pickup_history"):
+            return (
+                f"Proposed quantity  |  {preview['quantity']} units  |  Price limit {_price(preview['max_unit_minor'], currency)} each\n"
+                f"Lowest net saving across selected pickups {_price(history['lowest_net_at_cap_minor'], currency)}"
+            )
         if preview.get("status") in ("delayed", "unaffordable"):
             return "This pickup does not meet your needs."
         if preview.get("minimum_net_saving_minor") is not None:
@@ -200,6 +221,20 @@ def _forecast_lines(preview, currency):
             preview["reason"],
         ]
     )
+    if history := preview.get("pickup_history"):
+        details.append(
+            f"Limit before applying pickup history {_price(history['unadjusted_cap_minor'], currency)} each"
+        )
+        for scenario in history["scenarios"]:
+            bound = scenario["max_unit_minor"]
+            label = (
+                "No feasible price" if bound is None else f"Limit {_price(bound, currency)} each"
+            )
+            details.append(
+                f"{scenario['observed_at'][:10]}  |  Received {scenario['received']} of {scenario['reserved']}  |  "
+                f"Projected {scenario['projected_units']} units  |  "
+                f"Extra costs {_price(scenario['extra_and_excess_minor'], currency)}  |  {label}"
+            )
     if "estimated_stock_at_pickup_end" in preview:
         details.append(
             f"Estimated stock at pickup end {preview['estimated_stock_at_pickup_end']} units"
@@ -236,6 +271,14 @@ def _outcome_lines(summary):
     return details
 
 
+def _history_matches(first, second):
+    if first is None or second is None:
+        return first is second
+    return [s["source_review"] for s in first["scenarios"]] == [
+        s["source_review"] for s in second["scenarios"]
+    ]
+
+
 class OwnerConsole:
     """Present one buyer's local forecast, explicit decisions, and verified status."""
 
@@ -246,8 +289,11 @@ class OwnerConsole:
         self.root = root
         self.owner = owner
         self.need = need
+        self.history = None
+        self.history_error = None
         self.preview = None
         self.summary = None
+        self._proof = None
         self._busy = False
         self._results = SimpleQueue()
         self._timer = None
@@ -393,11 +439,20 @@ class OwnerConsole:
             self.buttons[action] = button
         if not owner.round.pickup:
             self.buttons["alternative"].grid_remove()
+        elif owner.source is not None:
+            button = ttk.Button(
+                actions, text="Record outcome", command=lambda: self.run("outcome")
+            )
+            button.grid(row=1, column=2, sticky="ew", padx=2, pady=2)
+            button.bind("<Return>", lambda event: event.widget.invoke())
+            self.buttons["outcome"] = button
         self.status.set(
             "Saved need verified. Refresh its status or explicitly send it."
             if need
             else "Inspect the forecast and sharing details before joining."
         )
+        if need:
+            self._read_saved_history()
         self.render()
         self.details.focus_set()
         if self.need is None:
@@ -433,7 +488,9 @@ class OwnerConsole:
     def _cost_changed(self, *_):
         if self._busy:
             return
-        if self.summary and self.summary["phase"] == "opted_out":
+        if self.summary and (
+            self.summary["phase"] == "opted_out" or self.summary["phase"] in _CLOSED_HEADINGS
+        ):
             return
         if self.need is None:
             self.preview = None
@@ -450,15 +507,48 @@ class OwnerConsole:
             )
         self.render()
 
+    def _read_saved_history(self):
+        if self.owner.forecast_options.get("outcome_ids") is None:
+            return
+        try:
+            self.history = self.owner.pickup_history(self.need)
+        except (OSError, ValueError):
+            self.history_error = (
+                "Selected pickup history unavailable. Reopen with current outcomes."
+            )
+
     def _change_round(self):
         try:
             selected = self.owner.alternative(self.summary["alternative"])
             saved = selected.existing_need()
+            old = self.owner.round.pickup
+            new = selected.round.pickup
+            if selected.forecast_options.get("outcome_ids") and (old.site, old.handoffs) != (
+                new.site,
+                new.handoffs,
+            ):
+                from tkinter import messagebox
+
+                if not messagebox.askyesno(
+                    "Different pickup conditions",
+                    "The selected pickup history uses a different site or handoff count. "
+                    "Review this round without those cost scenarios? Choose No to keep the "
+                    "current view. You can reopen the saved pickup round with matching outcomes.",
+                    parent=self.root,
+                    default="no",
+                ):
+                    return
+                options = dict(selected.forecast_options)
+                options.pop("outcome_ids")
+                selected = replace(selected, forecast_options=options)
         except (OSError, ValueError) as exc:
             self.status.set(f"Could not open the alternative. {exc}")
             return
         self.owner = selected
         self.need = saved
+        self.history = self.history_error = None
+        if saved:
+            self._read_saved_history()
         self.preview = self.summary = None
         self.extra.set("")
         self.status.set(
@@ -491,6 +581,17 @@ class OwnerConsole:
                 - costs[0]
                 >= costs[1]
             )
+        lowest = None
+        if saved and costs is not None and self.history and phase not in _CLOSED_HEADINGS:
+            signed = self.need["payload"]
+            terms = self.summary.get("terms") if self.summary else None
+            price = terms["unit_minor"] if terms else signed["max_unit_minor"]
+            lowest = experience.lowest_gain(
+                self.history, signed["reference_unit_minor"], price, costs[0]
+            )
+            acceptable = acceptable and lowest >= costs[1]
+        if self.history_error:
+            acceptable = False
         can_decline = bool(
             pickup and round_.pickup.previous_round_id and not saved and phase is None
         )
@@ -498,7 +599,11 @@ class OwnerConsole:
             text="Decline new round" if can_decline else "Withdraw my need"
         )
         for entry in self.cost_inputs:
-            entry.configure(state="disabled" if self._busy or phase == "opted_out" else "normal")
+            entry.configure(
+                state="disabled"
+                if self._busy or phase == "opted_out" or phase in _CLOSED_HEADINGS
+                else "normal"
+            )
         enabled = {
             "preview": not saved and acceptable and phase is None,
             "join": (
@@ -514,6 +619,13 @@ class OwnerConsole:
             and not self.summary.get("approved"),
             "withdraw": can_decline or phase in _WITHDRAW_PHASES,
         }
+        if "outcome" in self.buttons:
+            enabled["outcome"] = phase == "reserved" and self._proof is not None
+            shown, hidden = (
+                ("outcome", "alternative") if enabled["outcome"] else ("alternative", "outcome")
+            )
+            self.buttons[hidden].grid_remove()
+            self.buttons[shown].grid()
         for action, button in self.buttons.items():
             button.configure(state="normal" if enabled[action] and not self._busy else "disabled")
         self.headline.set(
@@ -521,10 +633,18 @@ class OwnerConsole:
         )
         if phase == "opted_out":
             self.headline.set("No new need was shared. No stock was reserved.")
-        if pickup and saved and costs is None:
+        if pickup and saved and costs is None and phase not in _CLOSED_HEADINGS:
             self.headline.set("Enter your pickup expenses to check your net saving.")
         elif pickup and saved and phase is None and not acceptable:
             self.headline.set("Your saved price limit may fall short of your net saving target.")
+        if self.history_error:
+            self.headline.set(self.history_error)
+        elif lowest is not None:
+            note = " (below target)" if lowest < costs[1] else ""
+            self.headline.set(
+                self.headline.get()
+                + f"\nLowest net saving across selected pickups {_price(lowest, round_.currency)}{note}"
+            )
         if saved:
             need = self.need["payload"]
             details = [
@@ -575,6 +695,8 @@ class OwnerConsole:
                 "",
                 *text,
             ]
+        if enabled.get("outcome"):
+            text.insert(0, "After pickup, record actual counts and costs privately in your Twin.")
         if pickup:
             text.append("Your expenses stay local. The derived limit goes to the coordinator.")
         if verification:
@@ -596,6 +718,19 @@ class OwnerConsole:
 
     def run(self, action):
         if self.buttons[action].instate(["disabled"]):
+            return
+        if action == "outcome":
+            from .outcome_dialog import OutcomeDialog
+
+            if (
+                not getattr(self.owner, "synthetic", False)
+                and datetime.now(UTC).timestamp() < self.owner.round.pickup.starts_at
+            ):
+                self.status.set(
+                    "Record the actual count once pickup starts. Your reservation is verified."
+                )
+                return
+            self.outcome_dialog = OutcomeDialog(self.root, self.owner, self.need, self._proof)
             return
         if action == "alternative":
             self._change_round()
@@ -620,21 +755,32 @@ class OwnerConsole:
         self.render()
 
         # A network operation can outlive its window. Hold only the non-GUI inputs.
-        owner, results = self.owner, self._results
+        owner, results, history = self.owner, self._results, self.history
 
         def work():
             saved_need = need
-            result, error = None, None
+            result, proof, error = None, None, None
             try:
                 if action == "preview":
                     result = owner.preview_need()
                 else:
                     if action == "join" and saved_need is None:
                         saved_need = owner.sign_need(confirm)
-                    result = owner.contact(saved_need, action, confirm)
+                    if action in {"join", "approve"} and history is not None:
+                        try:
+                            current = owner.pickup_history(saved_need)
+                        except (ValueError, OSError):
+                            current = None
+                        if not _history_matches(current, history):
+                            results.put(("history_changed", saved_need, None, None, None))
+                            return
+                    if owner.round.pickup and owner.source is not None:
+                        result, proof = owner.contact_with_proof(saved_need, action, confirm)
+                    else:
+                        result = owner.contact(saved_need, action, confirm)
             except Exception as exc:
                 error = exc.with_traceback(None)
-            results.put((action, saved_need, result, error))
+            results.put((action, saved_need, result, error, proof))
 
         Thread(target=work, daemon=True).start()
         self._timer = self.root.after(30, self._complete)
@@ -642,13 +788,18 @@ class OwnerConsole:
     def _complete(self):
         self._timer = None
         try:
-            action, need, result, error = self._results.get_nowait()
+            action, need, result, error, proof = self._results.get_nowait()
         except Empty:
             self._timer = self.root.after(30, self._complete)
             return
         self._busy = False
         self.need = need
-        if error is not None:
+        self._proof = proof if result and result.get("phase") == "reserved" else None
+        if action == "history_changed":
+            self.history = self.preview = None
+            self.history_error = "Pickup history changed. Reopen to review current outcomes."
+            self.status.set("No new decision was sent.")
+        elif error is not None:
             if action == "decline-pickup":
                 self.preview = None
                 self.status.set("Refusal unconfirmed. Retry the same refusal to check it.")
@@ -663,6 +814,7 @@ class OwnerConsole:
                 )
         elif action == "preview":
             self.preview = result
+            self.history = result.get("pickup_history")
             self.status.set(result["reason"])
         else:
             self.summary = result
@@ -682,6 +834,9 @@ def _parser():
     source.add_argument("--inventory", type=Path, help="owner-local inventory for a new need")
     source.add_argument("--vault", type=Path, help="encrypted Twin inventory")
     parser.add_argument("--ids", nargs="+", help="selected stock note IDs in date order")
+    parser.add_argument(
+        "--outcomes", nargs="+", help="Use these selected outcome IDs for a new pickup forecast"
+    )
     parser.add_argument("--extra-pickup-minor", type=int)
     parser.add_argument("--minimum-gain-minor", type=int, default=1)
     for field in _PRICE_FIELDS:
@@ -711,6 +866,10 @@ def _launch(args, stack):
         if bool(args.vault) != bool(args.ids):
             raise ValueError("Use --vault and --ids together.")
         prices = {field: getattr(args, field) for field in _PRICE_FIELDS}
+        if args.outcomes is not None:
+            if not args.vault or round_.pickup is None:
+                raise ValueError("Select outcomes with a Twin vault and a pickup round.")
+            prices["outcome_ids"] = args.outcomes
         if round_.pickup is None and (
             args.extra_pickup_minor is not None or args.minimum_gain_minor != 1
         ):
