@@ -12,6 +12,10 @@ uv run --locked --group twin humanai-practice --pickup --twin
 
 Review an order for 24 diapers. If the first round closes without a deal, choose **Review other pickup**, enter 30p as `30` in the extra cost field and refresh the forecast. Compare the revised offer with buying individually. You can decline before joining, withdraw after joining or sign the exact price and pickup terms. The other households and supplier are simulated. [Try the complete example or set up independent agents](docs/pickup.md).
 
+After approval, choose **Record outcome** and review the simulated cost of 90p. The expected saving of 42p becomes a loss of 18p. The owner can keep the result in an encrypted Twin and select it when evaluating a later order. Replaying this outcome would lower the limit from 27p to 25p per unit. [Record a pickup and test the next negotiation](docs/outcomes.md)
+
+Run `uv run --locked --group twin python scripts/verify_followup.py --check` for the complete synthetic two-order exercise. Run `uv run --locked python scripts/evaluate_pickup_history.py --check` to compare the benefits and costs of using pickup history under 125 combinations of prices and conditions.
+
 Run `uv run --locked --group twin python scripts/verify_pickup.py --check` to reproduce the two rounds with three encrypted household vaults, independent client and server processes and a shared supplier stock ledger.
 
 ## Try a decision in the owner window

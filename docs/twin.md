@@ -2,6 +2,8 @@
 
 Use this path to keep the counts in [HumanAI Twin](https://github.com/M-Colley/humanai-twin/releases/tag/v0.26.0). The owner selects the observations. The bridge accepts structured, owner-authored notes with recall permission. It checks the item, dates, grants and authenticated vault revision before issuing a signed need. The coordinator receives the quantity and price bounds only when the owner sends that file.
 
+An owner can [record a pickup outcome and use it in the next forecast](outcomes.md). Select the tally with `--ids` to measure stock changes. Select the same note separately with `--outcomes` to apply its costs and received quantity to the next offer.
+
 ## Reproduce the workflow
 
 The optional dependency group pins the released Twin wheel and its SHA-256 digest. Run this from a Coordination checkout.

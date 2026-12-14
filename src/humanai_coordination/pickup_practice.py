@@ -21,7 +21,11 @@ class PracticeOwner(_Owner):
     session: "PickupPractice"
     synthetic = True
 
-    def contact(self, need, action, confirm):
+    @property
+    def simulated_time(self):
+        return self.session.simulated_time
+
+    def contact_with_proof(self, need, action, confirm):
         return asyncio.run(self.session.exchange(self, need, action, confirm))
 
 
@@ -32,6 +36,7 @@ class PickupPractice:
         self.peers = [Identity.generate(), Identity.generate()]
         self.supplier = Identity.generate()
         self.hub = Identity.generate()
+        self.simulated_time = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
         deadline = int(time()) + 1800
         self.group = market.Round(
             "practice-separate",
@@ -122,7 +127,7 @@ class PickupPractice:
             if action == "join":
                 for role, peer, request in self._peers(owner):
                     await buyer.contact(role, peer, endpoint, request, "join")
-            outcome, _ = await buyer.contact(
+            outcome, proof = await buyer.contact(
                 owner.round, owner.identity, endpoint, need, action, confirm=confirm
             )
             if outcome["phase"] == "review" and action == "join":
@@ -137,7 +142,7 @@ class PickupPractice:
                             "approve",
                             confirm=review["terms"]["proposal_id"],
                         )
-                outcome, _ = await buyer.contact(
+                outcome, proof = await buyer.contact(
                     owner.round, owner.identity, endpoint, need, "status"
                 )
             booked = seller.report()["inventory"]["booked_units"]
@@ -156,7 +161,7 @@ class PickupPractice:
                 )
             else:
                 outcome["simulation"] = f"The supplier has reserved {booked} units."
-            return outcome
+            return outcome, proof
 
 
 @contextmanager

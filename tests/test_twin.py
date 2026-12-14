@@ -67,6 +67,47 @@ def test_vault_review_exports_only_the_signed_need(counts, tmp_path):
         twin.publish(vault, r, owner, ids, path, confirm=report["preview_id"], **POLICY)
 
 
+@pytest.mark.parametrize("now", [0, 1_600_000_000])
+def test_future_count_on_same_utc_day_cannot_authorize_a_need(counts, tmp_path, now):
+    r, owner, vault, _ = counts
+    latest = datetime.fromtimestamp(now, UTC) + timedelta(hours=1)
+    ids = vault.add_many(
+        observation(
+            f"On hand {4 + 12 * i} restocked 0",
+            tags=["stock-count", r.sku],
+            uses=["recall"],
+            occurred_at=(latest - timedelta(days=3 * i)).isoformat(),
+        )
+        for i in (3, 2, 1, 0)
+    )
+    review = twin.preview(vault, r, owner.public_key, ids, now=now + 3600, **POLICY)
+    assert review["quantity"] == 24
+    with pytest.raises(ValueError, match="future"):
+        twin.preview(vault, r, owner.public_key, ids, now=now, **POLICY)
+    path = tmp_path / "future.json"
+    with pytest.raises(ValueError, match="future"):
+        twin.publish(vault, r, owner, ids, path, confirm=review["preview_id"], now=now, **POLICY)
+    assert not path.exists()
+
+
+def test_sku_matching_stock_tag_works_with_deduplicated_twin_tags(counts):
+    from dataclasses import replace
+
+    r, owner, vault, ids = counts
+    r = replace(r, sku="stock-count")
+    for uid in ids:
+        original = vault.get(uid)
+        note = observation(
+            original["description"],
+            tags=["stock-count", r.sku],
+            uses=["recall"],
+            occurred_at=original["occurred_at"],
+        )
+        assert note["tags"] == ["stock-count"]
+        vault.replace(uid, note)
+    assert twin.preview(vault, r, owner.public_key, ids, **POLICY)["quantity"] == 24
+
+
 @pytest.mark.parametrize(
     "change", ["revoked", "deleted", "edited", "other-item", "wrong-format", "concurrent"]
 )

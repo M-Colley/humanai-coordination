@@ -10,7 +10,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import household
+from . import experience, household, outcomes
 from .cli import _configuration, _require_new, _write_message
 from .market import Round
 from .messages import Identity
@@ -18,14 +18,14 @@ from .messages import Identity
 _COUNT = re.compile(r"On hand ([0-9]{1,7}) restocked ([0-9]{1,7})")
 
 
-def _count(record, sku):
+def _count(record, sku, cutoff, *, baseline=False):
     if (
         record.get("modality") != "note"
         or record.get("encoder") != "owner"
         or not isinstance(record.get("uses"), list)
         or "recall" not in record["uses"]
         or not isinstance(record.get("tags"), list)
-        or sorted(record["tags"]) != sorted(["stock-count", sku])
+        or sorted(record["tags"]) != sorted({"stock-count", sku})
     ):
         raise ValueError("Select owner stock notes with recall permission for this item.")
     match = _COUNT.fullmatch(record.get("description", ""))
@@ -34,10 +34,18 @@ def _count(record, sku):
     stamp = datetime.fromisoformat(record["occurred_at"])
     if stamp.utcoffset() is None:
         raise ValueError("The count needs a timezone.")
-    return household.StockCount(stamp.astimezone(UTC).date(), int(match[1]), int(match[2]))
+    if stamp > cutoff:
+        raise ValueError("A selected stock count is in the future.")
+    additions = int(match[2])
+    if outcomes._FEATURE in record.get("features", {}):
+        outcomes.read(record, now=cutoff.timestamp())
+        # Receipts at the start of the series precede all measured intervals.
+        if baseline:
+            additions = 0
+    return household.StockCount(stamp.astimezone(UTC).date(), int(match[1]), additions)
 
 
-def _review(vault, round_, buyer, ids, policy):
+def _review(vault, round_, buyer, ids, policy, outcome_ids):
     if (
         not isinstance(ids, (tuple, list))
         or not 1 <= len(ids) <= household._MAX_TALLIES
@@ -46,32 +54,68 @@ def _review(vault, round_, buyer, ids, policy):
     ):
         raise ValueError("Select distinct stock note IDs in chronological order.")
     revision = vault.revision()
+    now = policy.get("now")
+    cutoff = datetime.now(UTC) if now is None else datetime.fromtimestamp(now, UTC)
     try:
         inventory = household.Inventory(
-            round_.sku, tuple(_count(vault.get(k), round_.sku) for k in ids)
+            round_.sku,
+            tuple(
+                _count(vault.get(k), round_.sku, cutoff, baseline=i == 0)
+                for i, k in enumerate(ids)
+            ),
         )
     except KeyError:
         raise ValueError("A selected stock note is unavailable.") from None
     report = household.preview_need(round_, buyer, inventory, **policy)
+    if outcome_ids is not None:
+        observations = experience.selected(
+            vault, round_, buyer, outcome_ids, cutoff, household._day(report["as_of"])
+        )
+        if report["status"] == "ready":
+            history = experience.replay(report, observations)
+            limit = history["adjusted_cap_minor"]
+            if limit is None:
+                report.update(
+                    status="history_conflict",
+                    preview_id=None,
+                    max_unit_minor=None,
+                    minimum_net_saving_minor=None,
+                    reason="A selected pickup would miss your target at every positive unit price.",
+                )
+            else:
+                policy = {**policy, "max_unit_minor": limit}
+                report = household.preview_need(round_, buyer, inventory, **policy)
+                report["owner_limit_minor"] = history["owner_limit_minor"]
+                report["full_order_net_at_cap_minor"] = report["minimum_net_saving_minor"]
+                report["minimum_net_saving_minor"] = history["lowest_net_at_cap_minor"]
+                report["reason"] = (
+                    "The price limit meets your gain target in every selected pickup scenario."
+                )
+            report["pickup_history"] = history
     local_id = report["preview_id"]
     if local_id is not None:
-        binding = json.dumps([revision, ids, local_id], separators=(",", ":")).encode()
+        inputs = [revision, ids, local_id]
+        if outcome_ids is not None:
+            inputs.extend([outcome_ids, report["pickup_history"]])
+        binding = json.dumps(inputs, separators=(",", ":")).encode()
         report["preview_id"] = hashlib.sha256(b"humanai-stock-v1\0" + binding).hexdigest()
-    return report, revision, inventory, local_id
+    return report, revision, inventory, local_id, policy
 
 
-def preview(vault, round_, buyer, ids, **policy):
+def preview(vault, round_, buyer, ids, *, outcome_ids=None, **policy):
     """Read just the selected IDs. Return a local forecast bound to the vault revision."""
-    report, revision, _, _ = _review(vault, round_, buyer, ids, policy)
+    report, revision, _, _, _ = _review(vault, round_, buyer, ids, policy, outcome_ids)
     with vault.guard_revision(revision):
         return report
 
 
-def publish(vault, round_, owner, ids, output, *, confirm, **policy):
+def publish(vault, round_, owner, ids, output, *, confirm, outcome_ids=None, **policy):
     """Recheck all grants and publish a minimal need while the revision is locked."""
     output = Path(output)
     _require_new(output)
-    report, revision, inventory, local_id = _review(vault, round_, owner.public_key, ids, policy)
+    report, revision, inventory, local_id, policy = _review(
+        vault, round_, owner.public_key, ids, policy, outcome_ids
+    )
     if not confirm or confirm != report["preview_id"]:
         raise ValueError("Review the current vault and confirm the exact preview ID.")
     with vault.guard_revision(revision):
@@ -87,6 +131,12 @@ def main(argv=None):
         cmd.add_argument("--vault", type=Path, required=True)
         cmd.add_argument("--round", type=Path, required=True)
         cmd.add_argument("--ids", nargs="+", required=True)
+        cmd.add_argument(
+            "--outcomes",
+            nargs="+",
+            dest="outcome_ids",
+            help="Replay these local pickup outcome IDs when setting the unit limit.",
+        )
         for option in ("target-days", "pack-size", "reference-unit-minor", "max-unit-minor"):
             cmd.add_argument("--" + option, type=int, required=True)
         cmd.add_argument(
@@ -118,6 +168,7 @@ def main(argv=None):
         policy = {
             k: getattr(args, k)
             for k in (
+                "outcome_ids",
                 "target_days",
                 "pack_size",
                 "reference_unit_minor",

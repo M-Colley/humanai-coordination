@@ -1,0 +1,82 @@
+{
+  "synthetic": true,
+  "currency": "GBP",
+  "prices": [
+    24,
+    25,
+    26,
+    27,
+    28
+  ],
+  "cases": {
+    "ordinary": [
+      24,
+      30,
+      0
+    ],
+    "expensive": [
+      24,
+      90,
+      0
+    ],
+    "partial": [
+      12,
+      30,
+      0
+    ],
+    "missed": [
+      0,
+      30,
+      0
+    ],
+    "surcharge": [
+      24,
+      30,
+      48
+    ]
+  },
+  "no_history_limit": 27,
+  "one_prior_limits": {
+    "ordinary": 27,
+    "expensive": 25,
+    "partial": 26,
+    "missed": null,
+    "surcharge": 25
+  },
+  "same_conditions": {
+    "no_history": {
+      "offers": 25,
+      "accepted": 20,
+      "accepted_losses": 9,
+      "missed_gains": 0,
+      "sum_net_minor": 144,
+      "regret_minor": 222
+    },
+    "one_prior": {
+      "offers": 25,
+      "accepted": 11,
+      "accepted_losses": 0,
+      "missed_gains": 0,
+      "sum_net_minor": 366,
+      "regret_minor": 0
+    }
+  },
+  "changed_conditions": {
+    "no_history": {
+      "offers": 100,
+      "accepted": 80,
+      "accepted_losses": 36,
+      "missed_gains": 0,
+      "sum_net_minor": 576,
+      "regret_minor": 888
+    },
+    "one_prior": {
+      "offers": 100,
+      "accepted": 44,
+      "accepted_losses": 18,
+      "missed_gains": 18,
+      "sum_net_minor": 492,
+      "regret_minor": 972
+    }
+  }
+}

@@ -22,6 +22,38 @@ class StockNotes:
             twin.publish, self.vault, round_, identity, self.ids, path, confirm=confirm, **options
         ).result()
 
+    def history(self, round_, need, identifiers):
+        from datetime import UTC, datetime
+
+        from . import experience
+
+        def review():
+            stamp = datetime.now(UTC)
+            revision = self.vault.revision()
+            observations = experience.selected(
+                self.vault, round_, need["sender"], identifiers, stamp, stamp.date()
+            )
+            with self.vault.guard_revision(revision):
+                signed = need["payload"]
+                return experience.replay(
+                    {
+                        **signed,
+                        "owner_limit_minor": signed["max_unit_minor"],
+                        "extra_pickup_minor": 0,
+                        "minimum_gain_minor": 1,
+                    },
+                    observations,
+                )
+
+        return self.executor.submit(review).result()
+
+    def save_outcome(self, round_, need, proof, *, confirm, **fields):
+        from .outcomes import save
+
+        return self.executor.submit(
+            save, self.vault, round_, need, proof, confirm=confirm, **fields
+        )
+
 
 @contextmanager
 def stock_notes(path, ids, password):
