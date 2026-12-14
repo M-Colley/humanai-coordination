@@ -14,6 +14,7 @@ from threading import Thread
 from . import buyer, experience, handoff, household, market, sharing
 from .cli import _configuration, _message, _write_message
 from .messages import Identity, message_id
+from .owner_source import HistoryChanged
 from .transport import Endpoint
 
 _PHASES = {
@@ -51,6 +52,7 @@ class _Owner:
     inventory_path: Path | None
     forecast_options: dict
     source: object | None = None
+    history_revision: str | None = None
 
     def with_costs(self, extra, minimum):
         return replace(
@@ -140,6 +142,8 @@ class _Owner:
                 "extra_pickup_minor": self.forecast_options["extra_pickup_minor"],
                 "minimum_gain_minor": self.forecast_options["minimum_gain_minor"],
             }
+        if self.history_revision is not None and action in {"join", "approve"}:
+            safeguards["send_guard"] = lambda: self.source.guard_history(self.history_revision)
         return await buyer.contact(
             self.round, self.identity, route, need, action, confirm=confirm, **safeguards
         )
@@ -889,18 +893,22 @@ class OwnerConsole:
                 else:
                     if action == "join" and saved_need is None:
                         saved_need = owner.sign_need(confirm)
+                    sender = owner
                     if action in {"join", "approve"} and history is not None:
                         try:
                             current = owner.pickup_history(saved_need)
                         except (ValueError, OSError):
                             current = None
                         if not _history_matches(current, history):
-                            results.put(("history_changed", saved_need, None, None, None))
-                            return
+                            raise HistoryChanged("The selected pickup history changed.")
+                        sender = replace(owner, history_revision=current["source_revision"])
                     if owner.round.pickup and owner.source is not None:
-                        result, proof = owner.contact_with_proof(saved_need, action, confirm)
+                        result, proof = sender.contact_with_proof(saved_need, action, confirm)
                     else:
-                        result = owner.contact(saved_need, action, confirm)
+                        result = sender.contact(saved_need, action, confirm)
+            except HistoryChanged:
+                results.put(("history_changed", saved_need, None, None, None))
+                return
             except Exception as exc:
                 error = exc.with_traceback(None)
             results.put((action, saved_need, result, error, proof))

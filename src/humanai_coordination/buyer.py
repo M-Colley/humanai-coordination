@@ -1,5 +1,7 @@
 """Local checks for the buyer. Only forward a need or a specific signed decision."""
 
+from contextlib import nullcontext
+
 from . import ledger, market
 from .market import _agreement, _need, _read, _shape
 from .messages import message_id
@@ -105,6 +107,7 @@ async def contact(
     confirm=None,
     extra_pickup_minor=0,
     minimum_gain_minor=1,
+    send_guard=nullcontext,
 ):
     """Return a private summary and the signed evidence for this interaction."""
     if owner.public_key not in round_.buyers:
@@ -158,6 +161,7 @@ async def contact(
         round_.coordinator,
         endpoint,
         {"need_id": message_id(need), "message": message},
+        send_guard=send_guard,
     )
     summary = inspect_update(round_, need, update)
     if command == "withdraw" and summary["phase"] != "withdrawn":
