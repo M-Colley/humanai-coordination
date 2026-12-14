@@ -1,5 +1,8 @@
 """Check masked household counts against one signed, completed pickup."""
 
+import json
+from hashlib import sha256
+
 from . import count_mask, handoff, market
 from .agents import _eligible
 from .messages import message_id
@@ -7,11 +10,11 @@ from .messages import message_id
 
 def _booking(round_, state):
     """Recover the approved roster from signed evidence after the round has closed."""
-    reservation = state["reservation"]["reservation"]
-    statement = state.get("handoff")
-    if statement is None:
-        raise ValueError("Retrieve the signed supplier handoff before checking counts.")
-    verified = handoff.verify(round_, reservation, state["receipt"], statement)
+    packet = state["reservation"]
+    reservation = packet["reservation"]
+    for item in ("request", "quote"):
+        if message_id(packet[item]) != reservation["payload"][f"{item}_id"]:
+            raise ValueError("The supplier packet differs from the approved reservation.")
     for owner, message in state["withdrawals"].items():
         withdrawal = market._read(round_, message, "withdrawal", (owner,), round_.coordinator)
         need = state["needs"][owner]
@@ -44,7 +47,7 @@ def _booking(round_, state):
         quantity += terms["quantity"]
     if quantity != reservation["payload"]["quantity"]:
         raise ValueError("The household needs do not cover the entire booking.")
-    return len(members), message_id(statement), verified["collected"]
+    return len(members)
 
 
 def _read(round_, state, sender, message, kind, handoff_id):
@@ -57,8 +60,7 @@ def _read(round_, state, sender, message, kind, handoff_id):
     return payload
 
 
-def _result(round_, state, sender, check):
-    members, handoff_id, collected = _booking(round_, state)
+def _tally(round_, state, check, handoff_id, collected, members):
     enrolled = {}
     roles = {round_.coordinator, *round_.buyers, *round_.suppliers}
     for owner, message in check["keys"].items():
@@ -83,14 +85,51 @@ def _result(round_, state, sender, check):
         if len(values) == members:
             status = "matched" if count_mask.matches(values, collected) else "discrepancy"
         else:
-            status = "waiting_counts" if sender in submissions else "ready"
+            status = "pending"
+    return members, enrolled, keys, status
+
+
+def _digest(record):
+    return sha256(json.dumps(record, allow_nan=False).encode()).digest()
+
+
+def _result(agent, state, sender, check):
+    statement = state.get("handoff")
+    if statement is None:
+        raise ValueError("Retrieve the signed supplier handoff before checking counts.")
+    handoff_id = message_id(statement)
+    receipt = state["receipt"]
+    reservation = state["reservation"]["reservation"]
+    verified = handoff.verify(agent.round, reservation, receipt, statement)
+
+    # Bind both cached results to the signed evidence, even if the SQLite
+    # version stays unchanged. Check the handoff clock on every request.
+    booking = agent.round, _digest({k: v for k, v in state.items() if k != "count_check"})
+    approved = agent._count_booking
+    if approved is None or approved[0] != booking:
+        approved = booking, _booking(agent.round, state)
+        agent._count_booking = approved
+
+    # A new contribution changes the tally but leaves the approvals intact.
+    # Always construct a separate answer for this household.
+    snapshot = booking, _digest(check)
+    cached = agent._count_tally
+    if cached is None or cached[0] != snapshot:
+        tally = _tally(agent.round, state, check, handoff_id, verified["collected"], approved[1])
+        agent._count_tally = snapshot, tally
+    else:
+        tally = cached[1]
+    members, enrolled, keys, status = tally
+    submissions = check["submissions"]
+    if status == "pending":
+        status = "waiting_counts" if sender in submissions else "ready"
     return {
         "handoff_id": handoff_id,
         "mask_key": enrolled[sender],
         "members": members,
         "enrolled": len(enrolled),
         "submitted": len(submissions),
-        "keys": keys,
+        "keys": list(keys),
         "submission_id": message_id(submissions[sender]) if sender in submissions else None,
         "status": status,
     }
@@ -114,7 +153,7 @@ def respond(agent, sender, action):
             entries[sender] = message
         elif message_id(entries[sender]) != message_id(message):
             raise ValueError("A household cannot change its enrolled key or submitted count.")
-        result = _result(agent.round, state, sender, check)
+        result = _result(agent, state, sender, check)
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("Expected complete pickup and count evidence.") from exc
     if fresh:

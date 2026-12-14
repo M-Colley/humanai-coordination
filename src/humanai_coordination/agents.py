@@ -208,6 +208,8 @@ class Coordinator:
         self.identity = identity
         self.routes = routes
         self._lock = asyncio.Lock()
+        self._count_booking = None
+        self._count_tally = None
         self._journal = _Journal(path, round_)
 
     def _accept(self, state, sender, action):
@@ -410,7 +412,10 @@ class Coordinator:
         if "count_check" in action:
             from .count_server import respond
 
-            return respond(self, sender, action)
+            # Keep TLS handshakes responsive while checking all household signatures.
+            # A single writer also prevents simultaneous enrollments racing the journal.
+            async with self._lock:
+                return await asyncio.to_thread(respond, self, sender, action)
         # Accept and durably record the decision before yielding to any network task.
         version, state = self._journal.load()
         if self._accept(state, sender, action):

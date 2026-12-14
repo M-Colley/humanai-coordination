@@ -232,6 +232,7 @@ def test_cli_through_authenticated_transport_and_offline_verification(
         )
     route = tmp_path / "route.json"
     proof = tmp_path / "proof.json"
+    prior = tmp_path / "prior.json"
 
     async def run():
         async with listen(
@@ -245,6 +246,8 @@ def test_cli_through_authenticated_transport_and_offline_verification(
             for action in ["enroll", "submit", "status"]:
                 for i, args in enumerate(clients):
                     command = ["check-group", *args, "--route", str(route), "--action", action]
+                    if action == "enroll" and i == 2:
+                        command += ["--proof", str(prior)]
                     if action == "status" and i == 0:
                         command += ["--proof", str(proof)]
                     assert await asyncio.to_thread(outcome_cli.main, command) == 0
@@ -256,6 +259,12 @@ def test_cli_through_authenticated_transport_and_offline_verification(
 
     asyncio.run(run())
     assert len(prompts) == 6
+    assert outcome_cli.main(["verify-group", *clients[2], "--proof", str(prior)]) == 0
+    historical = capsys.readouterr()
+    assert json.loads(historical.out)["status"] == "ready"
+    assert "at the time" in historical.err
+    assert "still local" not in historical.err
+    assert "choosing Submit" not in historical.err
     offline = ["verify-group", *clients[0], "--proof", str(proof)]
     assert outcome_cli.main(offline) == 0
     assert json.loads(capsys.readouterr().out)["status"] == expected

@@ -93,8 +93,8 @@ def _show(args):
 
 
 _STATUS = {
-    "waiting_keys": "Wait for all booked households to enroll. No count has been shared.",
-    "ready": "Review the complete roster before choosing Submit. Your count is still local.",
+    "waiting_keys": "Wait for all booked households to enroll.",
+    "ready": "Review the complete roster before choosing Submit.",
     "waiting_counts": "Your submission is recorded. Other households still need to submit.",
     "matched": "The coordinator reports matching totals. This cannot establish who received each unit.",
     "discrepancy": "The totals differ. Review the distribution together before relying on these records.",
@@ -145,7 +145,8 @@ def _group(args):
                     "This signed response shows the status at the time of the request.",
                     file=sys.stderr,
                 )
-            print(_STATUS[report["status"]], file=sys.stderr)
+            else:
+                print(_STATUS[report["status"]], file=sys.stderr)
             print(json.dumps(report, indent=2), flush=True)
 
 

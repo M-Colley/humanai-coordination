@@ -1,10 +1,15 @@
 """Check household contributions against a signed pickup after a withdrawal."""
 
+import asyncio
+import json
+import sqlite3
+import threading
+from contextlib import closing
 from dataclasses import replace
 
 import pytest
 
-from humanai_coordination import count_mask, handoff, ledger, market
+from humanai_coordination import count_mask, count_server, handoff, ledger, market
 from humanai_coordination.agents import Coordinator
 from humanai_coordination.count_server import respond
 from humanai_coordination.messages import Identity, message_id
@@ -212,6 +217,8 @@ def test_concurrent_enrollment_preserves_other_households_key(pickup, monkeypatc
         "needs",
         "offers",
         "approvals",
+        "request",
+        "quote",
         "another_offer",
         "withdrawals",
         "subset",
@@ -241,11 +248,75 @@ def test_poll_rechecks_saved_evidence_including_other_households(pickup, corrupt
             del state[name][other]
         for records in state["count_check"].values():
             del records[other]
+    elif corruption in ("request", "quote"):
+        state["reservation"][corruption]["signature"] = "0" * 128
     elif corruption in ("handoff", "receipt"):
         state[corruption]["signature"] = "0" * 128
     else:
         source = state["count_check"] if corruption in ("keys", "submissions") else state
         source[corruption][other]["signature"] = "0" * 128
     agent._journal.save(version, state)
+    with pytest.raises(ValueError):
+        _send(agent, joins[0])
+
+
+def test_concurrent_contributions_and_personalized_polls(pickup, monkeypatch):
+    agent, _, joins, counts = pickup
+    reviews, tallies = [], []
+    booking, tally = count_server._booking, count_server._tally
+
+    def review(*args):
+        reviews.append(threading.get_ident())
+        return booking(*args)
+
+    def compare(*args):
+        tallies.append(threading.get_ident())
+        return tally(*args)
+
+    monkeypatch.setattr(count_server, "_booking", review)
+    monkeypatch.setattr(count_server, "_tally", compare)
+
+    async def send(messages):
+        return await asyncio.gather(
+            *(agent.handle(m["sender"], {"count_check": m}) for m in messages)
+        )
+
+    async def run():
+        enrolled = await send(joins[:3])
+        assert sum(r["status"] == "ready" for r in enrolled) == 1
+        submitted = await send(counts)
+        assert sum(r["status"] == "matched" for r in submitted) == 1
+        submitted[-1]["keys"].clear()
+        polls = await send(joins[:3])
+        for response, count in zip(polls, counts, strict=True):
+            assert response["status"] == "matched"
+            assert response["submission_id"] == message_id(count)
+            assert response["mask_key"] == count["payload"]["mask_key"]
+            assert len(response["keys"]) == 3
+
+    asyncio.run(run())
+    assert len(reviews) == 1
+    assert len(tallies) == 6
+    assert threading.get_ident() not in reviews + tallies
+
+
+@pytest.mark.parametrize("section", ["approvals", "submissions"])
+def test_cached_poll_checks_clock_and_evidence_even_without_version_change(
+    pickup, monkeypatch, section
+):
+    agent, owners, joins, counts = pickup
+    for message in joins[:3] + counts:
+        _send(agent, message)
+    with monkeypatch.context() as clock:
+        clock.setattr(handoff, "time", lambda: 300)
+        with pytest.raises(ValueError, match="handoff timestamp"):
+            _send(agent, joins[0])
+    assert _send(agent, joins[0])["status"] == "matched"
+    version, state = agent._journal.load()
+    source = state if section == "approvals" else state["count_check"]
+    source[section][owners[1].public_key]["signature"] = "0" * 128
+    with closing(sqlite3.connect(agent._journal.path)) as db, db:
+        db.execute("UPDATE coordination SET state=? WHERE id=1", (json.dumps(state),))
+    assert agent._journal.load()[0] == version
     with pytest.raises(ValueError):
         _send(agent, joins[0])
