@@ -5,7 +5,6 @@ import json
 import os
 import sqlite3
 from contextlib import closing
-from dataclasses import asdict
 from pathlib import Path
 from time import time
 
@@ -55,7 +54,7 @@ class Supplier:
                 "supplier TEXT, coordinator TEXT, round_id TEXT, terms TEXT, inquiry TEXT, closed INTEGER,"
                 "PRIMARY KEY(supplier, coordinator, round_id))"
             )
-            terms = json.dumps(asdict(self.round))
+            terms = json.dumps(self.round.to_dict())
             if request is None:
                 # A close can arrive before the first request. Keep its quantity unknown.
                 db.execute(
@@ -147,7 +146,7 @@ class _Journal:
 
     def __init__(self, path, round_):
         self.path = path
-        agreement = json.dumps(asdict(round_), sort_keys=True)
+        agreement = json.dumps(round_.to_dict(), sort_keys=True)
         with closing(_database(path)) as db, db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS coordination ("

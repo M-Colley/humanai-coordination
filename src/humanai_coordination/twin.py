@@ -89,6 +89,15 @@ def main(argv=None):
         cmd.add_argument("--ids", nargs="+", required=True)
         for option in ("target-days", "pack-size", "reference-unit-minor", "max-unit-minor"):
             cmd.add_argument("--" + option, type=int, required=True)
+        cmd.add_argument(
+            "--extra-pickup-minor", type=int, help="private additional cost for the agreed pickup"
+        )
+        cmd.add_argument(
+            "--minimum-gain-minor",
+            type=int,
+            default=1,
+            help="required net gain after pickup costs",
+        )
         if name == "publish":
             cmd.add_argument("--key", type=Path, required=True)
             cmd.add_argument("--output", type=Path, required=True)
@@ -108,7 +117,14 @@ def main(argv=None):
             raise ValueError("Use the round file listing just this buyer.")
         policy = {
             k: getattr(args, k)
-            for k in ("target_days", "pack_size", "reference_unit_minor", "max_unit_minor")
+            for k in (
+                "target_days",
+                "pack_size",
+                "reference_unit_minor",
+                "max_unit_minor",
+                "extra_pickup_minor",
+                "minimum_gain_minor",
+            )
         }
         with Vault.open(args.vault, getpass.getpass("Vault passphrase: ")) as vault:
             if args.command == "preview":

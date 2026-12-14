@@ -1,5 +1,11 @@
 """Calculate household and supplier price bounds for the pickup study."""
 
+from dataclasses import dataclass
+
+
+class PickupPriceUnavailable(ValueError):
+    """The supplier cannot price the agreed pickup under its local policy."""
+
 
 def _check_integer(value, name, minimum, maximum=None):
     if type(value) is not int or value < minimum or (maximum is not None and value > maximum):
@@ -7,6 +13,30 @@ def _check_integer(value, name, minimum, maximum=None):
             f"from {minimum} to {maximum}" if maximum is not None else f"of at least {minimum}"
         )
         raise ValueError(f"{name} must be an integer {limit}.")
+
+
+@dataclass(frozen=True)
+class PickupFloor:
+    """Supplier costs and required gain for comparing pickup with direct orders."""
+
+    outside_surplus_minor: int
+    handling_minor: int
+    minimum_gain_minor: int = 1
+
+    def __post_init__(self):
+        _check_integer(self.outside_surplus_minor, "outside surplus", 0)
+        _check_integer(self.handling_minor, "handling cost", 0)
+        _check_integer(self.minimum_gain_minor, "minimum gain", 1)
+
+    @classmethod
+    def from_dict(cls, data):
+        required = {"outside_surplus_minor", "handling_minor"}
+        if not isinstance(data, dict) or set(data) not in (
+            required,
+            required | {"minimum_gain_minor"},
+        ):
+            raise ValueError("Unexpected pickup floor configuration fields.")
+        return cls(**data)
 
 
 def buyer_limit(

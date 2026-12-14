@@ -37,8 +37,12 @@ The starting and ending counts must both show positive stock for an interval to 
 | `ready` | All measured-rate scenarios call for buying units. Their quantities differ by at most one pack and fit the supported group quantity range. |
 | `enough_stock` | The fastest measured use still fits current stock for the target duration. |
 | `insufficient_data` | The estimate needs three usable intervals covering at least seven observed days. |
+| `delayed` | At the fastest observed use, the inventory may reach zero by the agreed pickup window's end. |
+| `unaffordable` | The cost of pickup and minimum required gain leave no positive unit price. |
 | `stale_count` | The latest tally is more than two days old. |
 | `uncertain` | The purchase scenarios disagree about whether to buy, differ by more than one pack, or exceed the supported quantity. |
+
+For [scheduled pickup rounds](pickup.md), include `--extra-pickup-minor` in the preview and approval commands. Use zero when pickup adds no cost. The optional `--minimum-gain-minor` sets the required net saving for the whole order. The default is one minor unit.
 
 Only a ready preview provides an approval ID. Inspect the unit quantity and prices with the owner. If they agree, run the approval command with the same inputs and paste that exact ID. This creates one new signed need file. Send it privately to the coordinator. An inventory edit, change of round or price, or new forecast date requires a fresh preview.
 

@@ -12,13 +12,12 @@ from time import time
 from humanai_coordination import buyer, market
 from humanai_coordination.agents import Coordinator, Supplier
 from humanai_coordination.messages import Identity
+from humanai_coordination.pickup import PickupFloor, buyer_limit
 from humanai_coordination.transport import certificate, listen
 
 if __package__:
-    from .pickup_terms import buyer_limit, supplier_minimum
     from .verify_agent_exchange import _BUYER_TERMS, _ITEM, _SUPPLIER_POLICIES, _require
 else:
-    from pickup_terms import buyer_limit, supplier_minimum
     from verify_agent_exchange import _BUYER_TERMS, _ITEM, _SUPPLIER_POLICIES, _require
 
 
@@ -35,13 +34,21 @@ class Rehearsal:
             certificate(root / identity.public_key, "127.0.0.1")
 
     async def attempt(self, handoffs, pickup):
+        now = int(time())
         round_ = market.Round(
             "pickup-single" if handoffs == 1 else "pickup-separate",
             **_ITEM,
-            expires_at=int(time()) + 300,
+            expires_at=now + 300,
             coordinator=self.coordinator.public_key,
             buyers=tuple(b.public_key for b in self.owners),
             suppliers=(self.seller.public_key,),
+            pickup=market.Pickup(
+                site="synthetic-pickup",
+                starts_at=now + 600,
+                ends_at=now + 3_600,
+                handoffs=handoffs,
+                previous_round_id="pickup-separate" if handoffs == 1 else None,
+            ),
         )
         # The supplier expects the same volume from direct orders in the alternative.
         stock, cost, margin, tiers = _SUPPLIER_POLICIES[0]
@@ -49,16 +56,15 @@ class Rehearsal:
         direct_unit = tiers[0][1]
         handling = 110
         outside = quantity * (direct_unit - cost) - 3 * handling
-        price = supplier_minimum(
-            quantity, cost, margin, outside, handoffs, handling, self.supplier_gain
-        )
         policy = market.Supply(
             **_ITEM,
             stock=stock,
             unit_cost_minor=cost,
             minimum_margin_minor=margin,
-            tiers=((quantity, price),),
+            tiers=((quantity, tiers[-1][1]),),
+            pickup_floor=PickupFloor(outside, handling, self.supplier_gain),
         )
+        price = policy.price(round_, quantity)
         seller = Supplier(replace(round_, buyers=()), self.seller, policy, self.root / "stock.db")
         outcome = {"round": round_.round_id, "handoffs": handoffs, "reserved_units": 0}
         households = []
@@ -125,6 +131,10 @@ class Rehearsal:
                 _require(report["demand"]["open_unbooked_units"] == 0, "Unresolved demand.")
                 return {**outcome, "phase": "no_deal"}
             _require(all(row["phase"] == "review" for row in reviews), "Incomplete review.")
+            _require(
+                all(row["terms"]["pickup"] == round_.terms["pickup"] for row in reviews),
+                "A proposal changed the agreed pickup.",
+            )
             gains = [
                 row["terms"]["savings_minor"] - extra
                 for row, extra in zip(reviews, pickup, strict=True)

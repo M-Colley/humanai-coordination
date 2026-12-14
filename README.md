@@ -4,6 +4,16 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Try a shared pickup from encrypted stock notes
+
+```sh
+uv run --locked --group twin humanai-practice --pickup --twin
+```
+
+Review an order for 24 diapers. If the first round closes without a deal, choose **Review other pickup**, enter 30p as `30` in the extra cost field and refresh the forecast. Compare the revised offer with buying individually. You can decline before joining, withdraw after joining or sign the exact price and pickup terms. The other households and supplier are simulated. [Try the complete example or set up independent agents](docs/pickup.md).
+
+Run `uv run --locked --group twin python scripts/verify_pickup.py --check` to reproduce the two rounds with three encrypted household vaults, independent client and server processes and a shared supplier stock ledger.
+
 ## Try a decision in the owner window
 
 Run `uv run --locked humanai-practice` from this checkout with Python 3.11 or newer and Tk. The example starts with four diapers left. Review the suggested 24 units, join two simulated households, and decide whether to approve the supplier's £6.00 offer or withdraw. The practice round runs on your computer, uses temporary keys and removes its files on exit.
@@ -143,7 +153,7 @@ The examples use role-specific round files and names for messages that each role
 | --- | --- |
 | Round configuration | Each role receives shared terms and the public keys it needs. |
 | Individual needs | The buyer and coordinator hold the quantity, reference price, and cap. |
-| Aggregate request | Suppliers receive the item, region, currency, deadline, and total quantity. |
+| Aggregate request | Suppliers receive the item, region, currency, deadline, total quantity and any agreed pickup terms. |
 | Supply policies | Each supplier keeps private costs, margin, stock, and its tier schedule locally. |
 | Quote | The coordinator receives the supplier's all-in unit price and request reference. |
 | Proposal | Each buyer receives their own terms and the signed request and selected quote needed to verify them. |

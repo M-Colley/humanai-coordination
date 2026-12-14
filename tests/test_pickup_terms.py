@@ -5,13 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from humanai_coordination.pickup import buyer_limit, supplier_minimum
+
 with pytest.MonkeyPatch.context() as repo_path:
     repo_path.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    pickup_terms = import_module("scripts.pickup_terms")
     study = import_module("scripts.verify_counteroffer")
-
-buyer_limit = pickup_terms.buyer_limit
-supplier_minimum = pickup_terms.supplier_minimum
 
 
 def test_signed_rounds_match_the_public_rehearsal():

@@ -7,14 +7,14 @@ uv run --locked python scripts/verify_counteroffer.py --check
 uv run --locked pytest -q tests/test_pickup_terms.py
 ```
 
-[Recorded results](../research/counteroffer.json) · [Local price calculations](../scripts/pickup_terms.py) · [Signed exchange](../scripts/verify_counteroffer.py)
+[Recorded results](../research/counteroffer.json) · [Local price calculations](../src/humanai_coordination/pickup.py) · [Signed exchange](../scripts/verify_counteroffer.py)
 
 ## How the agents reach a decision
 
 1. Each synthetic owner requests 24, 18 or 30 units. The [direct comparison](welfare.md) gives each household a 29p alternative. This study invites the supplier that could fill all three direct orders. It varies the pickup arrangement while holding the supplier fixed.
 2. The supplier calculates the minimum price for the group. Its alternative is to sell the same 72 units at 29p. It pays 19p per unit and £1.10 per handoff. Three direct sales leave £3.90 after handling. A separate gross margin rule requires at least 4p per unit.
 3. The first request uses three handoffs. The supplier seeks a positive gain over £3.90. Whole-penny unit pricing requires at least 30p. The coordinator closes the unsuccessful inquiry.
-4. A second round requires permission from all three scripted owners. Participants agree in advance that `pickup-single` means one supplier handoff. The distinct signed round ID separates the new terms from `pickup-separate`. Each owner signs a new need. The coordinator sends the aggregate to the supplier. The supplier applies the lower handling cost and signs a new price.
+4. A second round requires permission from all three scripted owners. The supplier and coordinator agree on the site, pickup window and handoff count. The signed request includes all three. The new pickup agreement references the first round. Each owner signs a new need. The coordinator sends the aggregate to the supplier. The supplier applies the lower handling cost and signs a new price.
 5. Every household reviews the new proposal, checks its own net gain and signs the exact proposal ID. Three independent buyer checks verify the same receipt. Both attempts use the same inventory ledger. A failed attempt leaves zero bookings.
 
 ## Who accepts the new terms?
@@ -33,6 +33,6 @@ The first agreement creates £1.30 in modeled gains. The supplier avoids £2.20 
 
 ## What the rehearsal tests
 
-The script runs the real coordinator, supplier, signed messages, buyer verification and TLS services in one Python process on loopback. The study controls the five scenarios and uses simulated owner decisions. Its pre-agreed options cover one specific change to fulfillment. The general [live workflow](live.md) uses explicit owner actions. It requires a fresh round for a revised agreement.
+The script runs the real coordinator, supplier, signed messages, buyer verification and TLS services in one Python process on loopback. The study controls the five scenarios and uses simulated owner decisions. Its pre-agreed options cover one specific change to fulfillment. The [live pickup workflow](pickup.md) connects independent processes and requires explicit owner actions. Its coordinator offers the revised agreement after all suppliers acknowledge the initial closure.
 
 The supplier receives group terms and volume. Each buyer sends the coordinator a price limit and reference price. Pickup expenses and supplier costs stay outside the signed requests. A price limit can still reveal information about costs. The experiment shares a process and emits all invented gains for replication. A real negotiation requires separate private accounts, a precise pickup agreement and independent review of any redistribution work.

@@ -1,11 +1,15 @@
 """Summarize one supplier's authenticated aggregate demand and inventory commitments."""
 
 from collections import defaultdict
+from dataclasses import asdict
 from time import time
 
 from .ledger import _stock_bucket, _supply_bookings
 from .market import _key, _request
 from .messages import message_id
+from .pickup import PickupPriceUnavailable
+
+_SCHEDULED_OPEN = {"available", "insufficient_stock"}
 
 
 def _economics(quantity, unit_minor, unit_cost_minor):
@@ -17,6 +21,42 @@ def _economics(quantity, unit_minor, unit_cost_minor):
         "estimated_cost_minor": cost,
         "estimated_margin_minor": revenue - cost,
     }
+
+
+def _booking_row(booking, supply):
+    row = {
+        "round_id": booking.round_id,
+        "request_id": booking.request_id,
+        "quantity": booking.quantity,
+        **_economics(booking.quantity, booking.unit_minor, supply.unit_cost_minor),
+    }
+    if booking.pickup is not None:
+        row["pickup"] = asdict(booking.pickup)
+        if supply.pickup_floor is not None:
+            handling = booking.pickup.handoffs * supply.pickup_floor.handling_minor
+            row["estimated_handling_minor"] = handling
+            row["estimated_surplus_after_handling_minor"] = (
+                row["estimated_margin_minor"] - handling
+            )
+    return row
+
+
+def _schedule(windows, pickup, quantity, status):
+    key = (pickup.starts_at, pickup.ends_at, pickup.site)
+    row = windows.setdefault(
+        key,
+        {
+            "site": pickup.site,
+            "starts_at": pickup.starts_at,
+            "ends_at": pickup.ends_at,
+            "booked_units": 0,
+            "booked_handoffs": 0,
+            "open_units": 0,
+            "open_handoffs": 0,
+        },
+    )
+    row[f"{status}_units"] += quantity
+    row[f"{status}_handoffs"] += pickup.handoffs
 
 
 def _observe(supplier_id, supply, observations):
@@ -39,10 +79,15 @@ def _open_request(round_, quantity, supply, available):
         "status": "insufficient_stock" if shortfall else "available",
         "quantity_shortfall_with_current_stock": shortfall,
     }
-    if quantity <= supply.stock:
-        result.update(
-            _economics(quantity, supply.price(round_, quantity), supply.unit_cost_minor)
-        )
+    try:
+        if quantity <= supply.stock:
+            result.update(
+                _economics(quantity, supply.price(round_, quantity), supply.unit_cost_minor)
+            )
+        else:
+            supply._pickup_minimum(round_, quantity)
+    except PickupPriceUnavailable as error:
+        return {"status": "policy_ineligible", "reason": str(error)}
     return result
 
 
@@ -61,15 +106,12 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
     bookings = {booking.round_id: booking for booking in receipts}
     booked_units = sum(booking.quantity for booking in bookings.values())
     available = max(0, supply.stock - booked_units)
-    booking_rows = [
-        {
-            "round_id": booking.round_id,
-            "request_id": booking.request_id,
-            "quantity": booking.quantity,
-            **_economics(booking.quantity, booking.unit_minor, supply.unit_cost_minor),
-        }
-        for booking in bookings.values()
-    ]
+    booking_rows = []
+    pickup_windows = {}
+    for booking in bookings.values():
+        booking_rows.append(_booking_row(booking, supply))
+        if booking.pickup is not None:
+            _schedule(pickup_windows, booking.pickup, booking.quantity, "booked")
     request_rows = []
     for round_id, messages in sorted(groups.items()):
         booking = bookings.get(round_id)
@@ -87,13 +129,16 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
                 row["status"] = "expired"
             else:
                 row.update(_open_request(round_, quantity, supply, available))
+                if round_.pickup is not None and row["status"] in _SCHEDULED_OPEN:
+                    _schedule(pickup_windows, round_.pickup, quantity, "open")
             request_rows.append(row)
 
     quantities = defaultdict(int)
     for row in request_rows:
         quantities[row["status"]] += row["quantity"]
     open_eligible = quantities["available"] + quantities["insufficient_stock"]
-    open_demand = open_eligible + quantities["below_minimum_quantity"]
+    policy_ineligible = quantities["policy_ineligible"]
+    open_demand = open_eligible + quantities["below_minimum_quantity"] + policy_ineligible
     observed = open_demand + quantities["expired"] + quantities["booked"]
     revenue = sum(row["revenue_minor"] for row in booking_rows)
     estimated_cost = booked_units * supply.unit_cost_minor
@@ -128,6 +173,9 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
             "expired_unbooked_units": quantities["expired"],
             "open_unbooked_units": open_demand,
             "open_below_minimum_quantity_units": quantities["below_minimum_quantity"],
+            **(
+                {"open_policy_ineligible_units": policy_ineligible} if supply.pickup_floor else {}
+            ),
             "open_tier_eligible_units": open_eligible,
             "booked_plus_open_demand_units": booked_units + open_demand,
             "open_stock_shortfall_units": max(0, open_eligible - available),
@@ -139,4 +187,9 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
         },
         "requests": request_rows,
         "bookings": booking_rows,
+        **(
+            {"pickup_windows": [pickup_windows[key] for key in sorted(pickup_windows)]}
+            if pickup_windows
+            else {}
+        ),
     }

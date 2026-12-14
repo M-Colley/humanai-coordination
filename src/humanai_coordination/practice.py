@@ -1,8 +1,9 @@
 """Run one interactive buying group with disposable identities and loopback services."""
 
+import argparse
 import asyncio
 import sys
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -155,7 +156,17 @@ class DemoOwner:
             return result
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pickup", action="store_true", help="review an alternative pickup")
+    parser.add_argument(
+        "--twin",
+        action="store_true",
+        help="use an encrypted synthetic stock history with --pickup",
+    )
+    args = parser.parse_args(argv)
+    if args.twin and not args.pickup:
+        parser.error("--twin requires --pickup")
     try:
         import tkinter as tk
     except ImportError:
@@ -164,9 +175,15 @@ def main():
     from .console import OwnerConsole
 
     try:
-        with TemporaryDirectory(prefix="humanai-practice-") as temp:
+        with TemporaryDirectory(prefix="humanai-practice-") as temp, ExitStack() as stack:
+            if args.pickup:
+                from .pickup_practice import practice_owner
+
+                owner = stack.enter_context(practice_owner(Path(temp), encrypted=args.twin))
+            else:
+                owner = DemoOwner(Path(temp))
             root = tk.Tk()
-            OwnerConsole(root, DemoOwner(Path(temp)))
+            OwnerConsole(root, owner)
             root.mainloop()
     except (OSError, ValueError, tk.TclError) as exc:
         print(f"Practice session failed. {exc}", file=sys.stderr)

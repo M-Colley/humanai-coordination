@@ -2,6 +2,12 @@
 
 A supplier can use signed group requests to estimate demand for one item, region, and currency. The plan uses the supplier's configured total stock and the signed reservation receipts recorded in its ledger. The output contains group quantities, prices, and round identifiers. It omits individual needs, buyer identities, buyer price caps, and approval messages.
 
+## Plan staffed pickup windows
+
+Run `humanai-live plan --round round.json --key supplier.key --supply policy.json --ledger stock.db` in the supplier directory. The [pickup workflow](pickup.md) adds `pickup_windows` when the ledger or eligible inquiries contain scheduled pickups. The plan groups records by exact start time, end time and site. Overlapping windows remain distinct. Each row separates booked units and handoffs from open units and handoffs. A closed request, expired request or conflicting unbooked revision contributes zero open handoffs.
+
+A signed booking counts once even after its inquiry disappears. The schedule includes past bookings. A booking records the planned handoff. It does not prove collection. With a private pickup floor, each booked row estimates handling cost and remaining surplus using the supplier's current costs. Subtract the surplus from comparable direct orders separately to estimate the supplier's gain. Keep these private reports on the supplier's computer.
+
 ## Quote from current availability
 
 Use the same local ledger for both quoting and reserving. `ledger.quote(round_, supplier, request, supply, path)` checks the signed request and volume tier, then checks how many units the ledger has already reserved. It declines a new quote if the whole group cannot fit in unreserved inventory. An exact repeat of a quote for an existing booking returns the same signed quote while the round is open and the quote still matches the current policy.
