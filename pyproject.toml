@@ -34,6 +34,8 @@ packages = ["src/humanai_coordination"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Avoid replacing Tcl's standard handles between tests on Windows (CPython #161620).
+addopts = "--capture=sys"
 
 [tool.ruff]
 line-length = 98
