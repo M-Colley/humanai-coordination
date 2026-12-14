@@ -1,0 +1,262 @@
+{
+  "synthetic": true,
+  "baseline_assumption": "Each household buys the same units directly under the same terms. The direct allocation minimizes item cost under concurrent stock constraints. The exchange applies owner price caps to the pooled offer.",
+  "pickup_cost_assumption": "Both routes cost zero for each household in these scenarios.",
+  "scenarios": [
+    {
+      "currency": "GBP",
+      "units": 72,
+      "pooled_seller": 0,
+      "handling_per_order_minor": 0,
+      "households": [
+        {
+          "units": 24,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 696,
+          "pooled_total_minor": 600,
+          "net_benefit_minor": 96,
+          "break_even_extra_pickup_minor": 96
+        },
+        {
+          "units": 18,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 522,
+          "pooled_total_minor": 450,
+          "net_benefit_minor": 72,
+          "break_even_extra_pickup_minor": 72
+        },
+        {
+          "units": 30,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 870,
+          "pooled_total_minor": 750,
+          "net_benefit_minor": 120,
+          "break_even_extra_pickup_minor": 120
+        }
+      ],
+      "suppliers": [
+        {
+          "seller": 0,
+          "direct_orders": 3,
+          "pooled_orders": 1,
+          "direct_units": 72,
+          "pooled_units": 72,
+          "direct_gross_margin_minor": 720,
+          "pooled_gross_margin_minor": 432,
+          "gross_margin_change_minor": -288,
+          "direct_surplus_minor": 720,
+          "pooled_surplus_minor": 432,
+          "surplus_change_minor": -288,
+          "orders_avoided": 2,
+          "break_even_handling_minor": {
+            "numerator": 144,
+            "denominator": 1
+          }
+        },
+        {
+          "seller": 1,
+          "direct_orders": 0,
+          "pooled_orders": 0,
+          "direct_units": 0,
+          "pooled_units": 0,
+          "direct_gross_margin_minor": 0,
+          "pooled_gross_margin_minor": 0,
+          "gross_margin_change_minor": 0,
+          "direct_surplus_minor": 0,
+          "pooled_surplus_minor": 0,
+          "surplus_change_minor": 0,
+          "orders_avoided": 0,
+          "break_even_handling_minor": null
+        }
+      ],
+      "household_net_benefit_minor": 288,
+      "minimum_household_net_benefit_minor": 72,
+      "total_surplus_change_minor": 0,
+      "no_participant_loses": false,
+      "pareto_improvement": false,
+      "mutual_improvement": false
+    },
+    {
+      "currency": "GBP",
+      "units": 72,
+      "pooled_seller": 0,
+      "handling_per_order_minor": 144,
+      "households": [
+        {
+          "units": 24,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 696,
+          "pooled_total_minor": 600,
+          "net_benefit_minor": 96,
+          "break_even_extra_pickup_minor": 96
+        },
+        {
+          "units": 18,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 522,
+          "pooled_total_minor": 450,
+          "net_benefit_minor": 72,
+          "break_even_extra_pickup_minor": 72
+        },
+        {
+          "units": 30,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 870,
+          "pooled_total_minor": 750,
+          "net_benefit_minor": 120,
+          "break_even_extra_pickup_minor": 120
+        }
+      ],
+      "suppliers": [
+        {
+          "seller": 0,
+          "direct_orders": 3,
+          "pooled_orders": 1,
+          "direct_units": 72,
+          "pooled_units": 72,
+          "direct_gross_margin_minor": 720,
+          "pooled_gross_margin_minor": 432,
+          "gross_margin_change_minor": -288,
+          "direct_surplus_minor": 288,
+          "pooled_surplus_minor": 288,
+          "surplus_change_minor": 0,
+          "orders_avoided": 2,
+          "break_even_handling_minor": {
+            "numerator": 144,
+            "denominator": 1
+          }
+        },
+        {
+          "seller": 1,
+          "direct_orders": 0,
+          "pooled_orders": 0,
+          "direct_units": 0,
+          "pooled_units": 0,
+          "direct_gross_margin_minor": 0,
+          "pooled_gross_margin_minor": 0,
+          "gross_margin_change_minor": 0,
+          "direct_surplus_minor": 0,
+          "pooled_surplus_minor": 0,
+          "surplus_change_minor": 0,
+          "orders_avoided": 0,
+          "break_even_handling_minor": null
+        }
+      ],
+      "household_net_benefit_minor": 288,
+      "minimum_household_net_benefit_minor": 72,
+      "total_surplus_change_minor": 288,
+      "no_participant_loses": true,
+      "pareto_improvement": true,
+      "mutual_improvement": false
+    },
+    {
+      "currency": "GBP",
+      "units": 72,
+      "pooled_seller": 0,
+      "handling_per_order_minor": 180,
+      "households": [
+        {
+          "units": 24,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 696,
+          "pooled_total_minor": 600,
+          "net_benefit_minor": 96,
+          "break_even_extra_pickup_minor": 96
+        },
+        {
+          "units": 18,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 522,
+          "pooled_total_minor": 450,
+          "net_benefit_minor": 72,
+          "break_even_extra_pickup_minor": 72
+        },
+        {
+          "units": 30,
+          "direct_seller": 0,
+          "direct_unit_minor": 29,
+          "pooled_unit_minor": 25,
+          "direct_pickup_minor": 0,
+          "pooled_pickup_minor": 0,
+          "direct_total_minor": 870,
+          "pooled_total_minor": 750,
+          "net_benefit_minor": 120,
+          "break_even_extra_pickup_minor": 120
+        }
+      ],
+      "suppliers": [
+        {
+          "seller": 0,
+          "direct_orders": 3,
+          "pooled_orders": 1,
+          "direct_units": 72,
+          "pooled_units": 72,
+          "direct_gross_margin_minor": 720,
+          "pooled_gross_margin_minor": 432,
+          "gross_margin_change_minor": -288,
+          "direct_surplus_minor": 180,
+          "pooled_surplus_minor": 252,
+          "surplus_change_minor": 72,
+          "orders_avoided": 2,
+          "break_even_handling_minor": {
+            "numerator": 144,
+            "denominator": 1
+          }
+        },
+        {
+          "seller": 1,
+          "direct_orders": 0,
+          "pooled_orders": 0,
+          "direct_units": 0,
+          "pooled_units": 0,
+          "direct_gross_margin_minor": 0,
+          "pooled_gross_margin_minor": 0,
+          "gross_margin_change_minor": 0,
+          "direct_surplus_minor": 0,
+          "pooled_surplus_minor": 0,
+          "surplus_change_minor": 0,
+          "orders_avoided": 0,
+          "break_even_handling_minor": null
+        }
+      ],
+      "household_net_benefit_minor": 288,
+      "minimum_household_net_benefit_minor": 72,
+      "total_surplus_change_minor": 360,
+      "no_participant_loses": true,
+      "pareto_improvement": true,
+      "mutual_improvement": true
+    }
+  ]
+}
