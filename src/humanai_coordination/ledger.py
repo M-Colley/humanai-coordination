@@ -47,6 +47,45 @@ def _stock_used(db, bucket):
     return sum(_booking(bucket[0], row).quantity for row in rows if row[2:5] == bucket[1:])
 
 
+def _has_table(db, name):
+    table = db.execute("SELECT type FROM sqlite_master WHERE name=?", (name,)).fetchone()
+    if table is not None and table != ("table",):
+        raise ValueError(f"The supplier ledger has an invalid {name} table.")
+    return table is not None
+
+
+def _current_inquiry(db, supplier_id, round_):
+    """Return the active signed request. File-only rounds may have no live inquiry."""
+    if not _has_table(db, "inquiries"):
+        return None
+    row = db.execute(
+        "SELECT inquiry, closed FROM inquiries WHERE supplier=? AND coordinator=? AND round_id=?",
+        (supplier_id, round_.coordinator, round_.round_id),
+    ).fetchone()
+    if row is None:
+        return None
+    if row[1]:
+        raise Unavailable("The coordinator closed this supplier inquiry.")
+    current = decode_message(row[0])
+    market._request(round_, current)
+    return current
+
+
+def _check_inquiry(db, supplier_id, round_, request):
+    current = _current_inquiry(db, supplier_id, round_)
+    if current is not None and message_id(current) != message_id(request):
+        raise Unavailable("A newer group quantity superseded this request.")
+
+
+def _round_booking(db, supplier_id, round_):
+    if not _has_table(db, "reservations"):
+        return None
+    return db.execute(
+        f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=? AND round_id=?",
+        (supplier_id, round_.round_id),
+    ).fetchone()
+
+
 @contextmanager
 def _read_inventory(path):
     """Read one consistent ledger snapshot without creating an empty ledger."""
@@ -60,13 +99,7 @@ def _read_inventory(path):
         raise ValueError("Choose a regular supplier ledger file.")
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15)) as db, db:
         db.execute("BEGIN")
-        table = db.execute("SELECT type FROM sqlite_master WHERE name='reservations'").fetchone()
-        if table is None:
-            yield None
-        elif table == ("table",):
-            yield db
-        else:
-            raise ValueError("The supplier ledger has an invalid reservations table.")
+        yield db
 
 
 def _booking(supplier_id, row):
@@ -113,7 +146,7 @@ def _supply_bookings(supplier_id, supply, path, observed_rounds):
     """Read this stock bucket and detect other bookings for observed round IDs."""
     bookings, other_rounds = [], set()
     with _read_inventory(path) as db:
-        if db is None:
+        if db is None or not _has_table(db, "reservations"):
             return bookings, other_rounds
         _, sku, region, currency = _stock_bucket(supplier_id, supply)
         rows = db.execute(
@@ -144,10 +177,7 @@ def quote(round_, supplier, request_message, supply, path, *, now=None):
     supplier_id = supplier.public_key
     with _read_inventory(path) as db:
         if db is not None:
-            row = db.execute(
-                f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=? AND round_id=?",
-                (supplier_id, round_.round_id),
-            ).fetchone()
+            row = _round_booking(db, supplier_id, round_)
             if row is not None:
                 booking = _booking(supplier_id, row)
                 if booking.quote_id != message_id(offer):
@@ -155,7 +185,8 @@ def quote(round_, supplier, request_message, supply, path, *, now=None):
                         "This supplier has already booked a different quote in this round."
                     )
                 return offer
-            if (
+            _check_inquiry(db, supplier_id, round_, request_message)
+            if _has_table(db, "reservations") and (
                 _stock_used(db, _stock_bucket(supplier_id, round_)) + offer["payload"]["quantity"]
                 > supply.stock
             ):
@@ -180,10 +211,7 @@ def reserve(
     with closing(sqlite3.connect(path, timeout=15)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(_TABLE)
-        already = db.execute(
-            f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=? AND round_id=?",
-            (supplier_id, round_.round_id),
-        ).fetchone()
+        already = _round_booking(db, supplier_id, round_)
         if already is not None:
             _booking(supplier_id, already)
             if already[1] != request_id:
@@ -193,6 +221,7 @@ def reserve(
             receipt = decode_message(already[-1])
             verify_receipt(round_, reservation, receipt)
             return receipt
+        _check_inquiry(db, supplier_id, round_, request_message)
         try:
             round_.require_open(now)
             price = supply.price(round_, claims["quantity"])

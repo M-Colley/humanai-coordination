@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sqlite3
 from contextlib import closing
@@ -6,6 +7,7 @@ from dataclasses import dataclass, replace
 import pytest
 
 from humanai_coordination import ledger, market, planning
+from humanai_coordination.agents import Supplier
 from humanai_coordination.messages import Identity, message_id
 
 NOW = 1_800_000_000
@@ -186,11 +188,13 @@ def test_plan_separates_booked_open_rejected_expired_and_conflicting_demand(
 
 def test_plan_uses_inquiries_only_ledger_without_creating_reservations(tmp_path, agents, supply):
     path = tmp_path / "supplier.sqlite3"
-    round_ = make_round(agents, "open")
+    round_ = make_round(agents, "open", deadline=2**53 - 1)
     _, request = make_request(agents, round_, 20)
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("CREATE TABLE inquiries (round_id TEXT PRIMARY KEY)")
-        db.execute("INSERT INTO inquiries VALUES (?)", (round_.round_id,))
+    seller = Supplier(supplier_view(round_), agents.supplier, supply, path)
+    asyncio.run(seller.handle(round_.coordinator, {"request": request}))
+    with closing(sqlite3.connect(path)) as db:
+        tables = db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        assert tables == [("inquiries",)]
     initial = path.read_bytes()
     report = planning.plan(
         agents.supplier.public_key, supply, path, [(supplier_view(round_), request)], now=NOW

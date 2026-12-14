@@ -64,7 +64,7 @@ Read the quantity, all-in price, total, estimated savings, supplier and expiry b
 humanai-live withdraw --round round.json --key buyer.key --need need.json --route route.json --proof withdrawal.json
 ```
 
-The supplier can run the following command while its service is running. The [plan](planning.md) distinguishes inquiries, booked quantities, available units, expected costs and the shortfall if all eligible requests converted. The live report adds `closed_unbooked_units` for inquiries that the coordinator has closed. Each new aggregate for a round supersedes its prior quantity. Quoting checks availability. Booking checks it again inside a write transaction.
+The supplier can run the following command while its service is running. The [plan](planning.md) distinguishes inquiries, booked quantities, available units, expected costs and the shortfall if all eligible requests converted. The live report adds `closed_unbooked_units` for inquiries that the coordinator has closed. The roster stays fixed. Each withdrawal reduces the group quantity. A delayed larger request cannot replace the smaller quantity. The supplier records a closure even if the first request has yet to arrive. Once the supplier acknowledges a closure it declines subsequent requests for that round. Closed demand counts only quantities actually received before closure. Quoting checks availability. Booking checks it again inside a write transaction.
 
 ```sh
 humanai-live plan --round round.json --key supplier.key --supply policy.json --ledger stock.db
@@ -77,6 +77,10 @@ Every owner action or status check advances outstanding work. The coordinator wa
 A reservation becomes final for the coordinator when it has recorded every signed approval and durably saved the exact outbound request. The `reserving` phase means the supplier outcome remains uncertain. Restart with the same files and refresh status. Repeating the same request recovers the supplier receipt even after expiry if it already booked. If stock changed before booking, a supplier can decline. Only `reserved` confirms a verified supplier receipt. A refresh also retries outstanding inquiry closures. Offline suppliers can retain apparent open demand until closure or expiry. Stop the services with Ctrl+C.
 
 Use `--proof` with a fresh file path to retain the signed reply. The buyer verifies the original request, supplier quote, owner approval and receipt for a reservation. Researchers can verify the saved result again with `buyer.inspect_update(round_, signed_need, signed_reply)`. A saved reply describes the state at that exchange. Request fresh status to establish current state.
+
+## Upgrade supplier agents to 0.2.1
+
+Stop the supplier processes that share a ledger and back up the closed database before upgrading them together. Version 0.2.1 reads existing 0.2.0 inquiries and reservations. Older agents can reopen a closed inquiry and cannot read closures that arrived before the first request. Avoid mixing versions on one ledger. The fix preserves the latest recorded quantity. If an older agent already overwrote a closure or withdrawal, reconcile the round with the coordinator before relying on that historical total. Existing receipts remain retrievable.
 
 ## Data and trust
 
