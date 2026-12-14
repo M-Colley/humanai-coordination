@@ -17,7 +17,7 @@ import verify_pickup as practice
 from verify_agent_exchange import _json, _require, _write
 from verify_live import _buyer, _route, _running
 
-from humanai_coordination import buyer, market, outcomes
+from humanai_coordination import buyer, count_mask, market, outcomes
 from humanai_coordination.agents import Coordinator
 from humanai_coordination.alternatives import revised
 from humanai_coordination.messages import Identity, decode_message, message_id
@@ -106,12 +106,15 @@ def _exchange(buyers, seller, key, pk, day, inventories):
     return booked["receipt_id"]
 
 
+def _pickup_round(folder):
+    return revised(
+        market.Round.from_dict(_json(folder / "round.json")), _json(folder / "option.json")
+    )
+
+
 async def _relay(coordinator, seller, buyers, supplier, final):
     """Restart both services and collect the same signed count through three buyer agents."""
-    group = revised(
-        market.Round.from_dict(_json(coordinator / "round.json")),
-        _json(coordinator / "option.json"),
-    )
+    group = _pickup_round(coordinator)
     hub = Identity.load(coordinator / "identity.key")
     async with listen(
         supplier.round, supplier.identity, (hub.public_key,), supplier.handle, seller / "tls"
@@ -130,12 +133,13 @@ async def _relay(coordinator, seller, buyers, supplier, final):
                 statement = await buyer.collection(role, owner, endpoint, need, proof)
                 _require(statement == final, "A household received different supplier evidence.")
                 _write(folder / "handoff.json", statement)
+    return shop
 
 
 def _check_accounts(buyers, observed, unit_price):
     from aitwin.vault import Vault
 
-    gains = []
+    gains, notes = [], []
     for folder, units, received in zip(buyers, practice._UNITS, _HANDOUT, strict=True):
         role = market.Round.from_dict(_json(folder / "buyer-alternative.json"))
         need = decode_message((folder / "alternative-need.json").read_bytes())
@@ -159,6 +163,7 @@ def _check_accounts(buyers, observed, unit_price):
         with Vault.open(path, practice._VAULT_PASSPHRASE) as vault:
             result = outcomes.read(vault.get(note), now=stamp)
         gains.append(result["net_vs_reference_minor"])
+        notes.append(note)
         _require(
             result["quoted_unit_minor"] == unit_price
             and inserted
@@ -166,7 +171,103 @@ def _check_accounts(buyers, observed, unit_price):
             and result["received"] == received,
             "The encrypted household account is inconsistent.",
         )
-    return gains
+    return gains, notes
+
+
+async def _compare_accounts(coordinator, buyers, notes, closed_shop):
+    """Reopen the journal for each household action after the retailer has gone offline."""
+    from aitwin.vault import Vault
+
+    from humanai_coordination.count_client import check_group, verify_saved
+
+    group = _pickup_round(coordinator)
+    hub = Identity.load(coordinator / "identity.key")
+    routes = {group.suppliers[0]: closed_shop}
+    journal = coordinator / "journal.db.pickup"
+    _, before = Coordinator(group, hub, routes, journal)._journal.load()
+    wire = {"keys": {}, "submissions": {}}
+
+    async def visit(folder, uid, received, action):
+        agent = Coordinator(group, hub, routes, journal)
+        owner = Identity.load(folder / "identity.key")
+        session = folder / "count.session"
+        approved = False
+
+        def consent(prompt):
+            nonlocal approved
+            if action == "submit":
+                _require(
+                    str(received) in prompt.split(),
+                    "The local count review differs from the note.",
+                )
+            approved = True
+            return True
+
+        async def receive(sender, packet):
+            msg = market._shape(packet, "count_check")["count_check"]
+            masked = msg["kind"] == "masked-count"
+            extra = ("roster_id", "value") if masked else ()
+            market._shape(
+                msg["payload"], "need_id", "receipt_id", "handoff_id", "mask_key", *extra
+            )
+            _require(not masked or approved, "A count left the household before approval.")
+            wire["submissions" if masked else "keys"][sender] = msg
+            return await agent.handle(sender, packet)
+
+        with Vault.open(folder / "inventory.vault", practice._VAULT_PASSPHRASE) as vault:
+            async with listen(group, hub, group.buyers, receive, coordinator / "tls") as endpoint:
+                summary, reply = await check_group(
+                    vault,
+                    uid,
+                    owner,
+                    endpoint,
+                    session,
+                    action=action,
+                    confirm=consent,
+                )
+            if action == "status":
+                _require(
+                    verify_saved(vault, uid, owner, session, reply) == summary,
+                    "The owner could not verify the saved reply offline.",
+                )
+                private = decode_message(session.read_bytes())["payload"]
+                packets = json.dumps(wire)
+                masked = count_mask.masked(
+                    bytes.fromhex(private["secret"]),
+                    summary["handoff_id"],
+                    reply["payload"]["result"]["keys"],
+                    received,
+                )
+                _require(
+                    wire["submissions"][owner.public_key]["payload"]["value"] == masked
+                    and all(
+                        value not in packets
+                        for value in (uid, private["review"], private["secret"])
+                    ),
+                    "A submission differs from its local mask or reveals private note data.",
+                )
+        return summary
+
+    verified = 0
+    for action in ("enroll", "submit", "status"):
+        for folder, uid, received in zip(buyers, notes, _HANDOUT, strict=True):
+            summary = await visit(folder, uid, received, action)
+            if action == "status":
+                _require(
+                    summary["status"] == "matched" and summary["members"] == len(buyers),
+                    "A household could not confirm the signed group total.",
+                )
+                verified += 1
+    _, after = Coordinator(group, hub, routes, journal)._journal.load()
+    _require(
+        after.pop("count_check") == wire
+        and after == before
+        and all(set(entries) == set(group.buyers) for entries in wire.values()),
+        "Expected only enrollment keys and masked submissions in the reopened journal.",
+    )
+    return dict(
+        members=len(buyers), status="matched", verified_households=verified, shop_online=False
+    )
 
 
 def _finish(folder, pk, receipt_id, now):
@@ -247,9 +348,7 @@ def verify(root):
             receipt_id = _exchange(buyers, seller, key, pk, day, inventories)
 
     # After the services stop, reopen the shop's booking with the supplier's key.
-    role = revised(
-        market.Round.from_dict(_json(seller / "round.json")), _json(seller / "option.json")
-    )
+    role = _pickup_round(seller)
     supplier = OscarSupplier(
         role,
         Identity.load(seller / "identity.key"),
@@ -277,12 +376,17 @@ def verify(root):
     ) + timedelta(hours=12)
     # Advance only the handoff timestamp check to the simulated pickup time.
     with patch("humanai_coordination.handoff.time", return_value=now + 2):
-        asyncio.run(_relay(coordinator, seller, buyers, supplier, final))
+        closed_shop = asyncio.run(_relay(coordinator, seller, buyers, supplier, final))
     booking = next(row for row in report["pickups"] if row.get("receipt_id") == receipt_id)
     price = booking["unit_minor"]
     collected = report["group_units"]["collected"]
     reference_price = baseline.price(role, booking["quantity"])
-    household_gains = _check_accounts(buyers, observed, price)
+    household_gains, notes = _check_accounts(buyers, observed, price)
+    with (
+        patch("humanai_coordination.handoff.time", return_value=observed.timestamp()),
+        patch("humanai_coordination.outcomes.time", return_value=observed.timestamp()),
+    ):
+        comparison = asyncio.run(_compare_accounts(coordinator, buyers, notes, closed_shop))
 
     def seller_gain(unit):
         floor = baseline.pickup_floor
@@ -328,6 +432,7 @@ def verify(root):
         "owner_reported_units": list(_HANDOUT),
         "verified_owner_vaults": len(buyers),
         "signed_handoffs_retrieved": len(buyers),
+        "count_check": comparison,
         "same_handoff_on_retry": True,
     }
 

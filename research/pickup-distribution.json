@@ -1,0 +1,733 @@
+{
+  "synthetic": true,
+  "currency": "GBP",
+  "reserved": [
+    24,
+    18,
+    30
+  ],
+  "collected": 66,
+  "supplier_gain_minor": 28,
+  "direct_unit_minor": 29,
+  "group_unit_minor": 27,
+  "fixed_expenses_minor": 90,
+  "fixed_cost_splits_tested": 4186,
+  "splits_positive_in_every_distribution": 136,
+  "individual_unit_distributions": 28,
+  "six_unit_pack_distributions": 3,
+  "individual_unit_disclosure": {
+    "possible_counts_per_household": [
+      7,
+      7,
+      7
+    ],
+    "remaining_distributions_if_one_actual_count_is_known": [
+      7,
+      7,
+      1
+    ]
+  },
+  "six_unit_pack_disclosure": {
+    "possible_counts_per_household": [
+      2,
+      2,
+      2
+    ],
+    "remaining_distributions_if_one_actual_count_is_known": [
+      2,
+      2,
+      1
+    ]
+  },
+  "equal_costs": {
+    "costs_minor": [
+      30,
+      30,
+      30
+    ],
+    "reassigned_minor": 0,
+    "lowest_gain_by_household_minor": [
+      6,
+      -6,
+      18
+    ],
+    "positive_for_everyone_individual_units": 18,
+    "positive_for_everyone_six_unit_packs": 2
+  },
+  "least_money_reassigned": {
+    "costs_minor": [
+      30,
+      23,
+      37
+    ],
+    "reassigned_minor": 7,
+    "lowest_gain_by_household_minor": [
+      6,
+      1,
+      11
+    ],
+    "positive_for_everyone_individual_units": 28,
+    "positive_for_everyone_six_unit_packs": 3
+  },
+  "largest_minimum_gain": {
+    "costs_minor": [
+      30,
+      18,
+      42
+    ],
+    "reassigned_minor": 12,
+    "lowest_gain_by_household_minor": [
+      6,
+      6,
+      6
+    ],
+    "positive_for_everyone_individual_units": 28,
+    "positive_for_everyone_six_unit_packs": 3
+  },
+  "cases": [
+    {
+      "units": [
+        24,
+        18,
+        24
+      ],
+      "whole_packs": true,
+      "equal_gains_minor": [
+        18,
+        6,
+        18
+      ],
+      "least_reassignment_gains_minor": [
+        18,
+        13,
+        11
+      ],
+      "balanced_gains_minor": [
+        18,
+        18,
+        6
+      ]
+    },
+    {
+      "units": [
+        24,
+        17,
+        25
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        18,
+        4,
+        20
+      ],
+      "least_reassignment_gains_minor": [
+        18,
+        11,
+        13
+      ],
+      "balanced_gains_minor": [
+        18,
+        16,
+        8
+      ]
+    },
+    {
+      "units": [
+        24,
+        16,
+        26
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        18,
+        2,
+        22
+      ],
+      "least_reassignment_gains_minor": [
+        18,
+        9,
+        15
+      ],
+      "balanced_gains_minor": [
+        18,
+        14,
+        10
+      ]
+    },
+    {
+      "units": [
+        24,
+        15,
+        27
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        18,
+        0,
+        24
+      ],
+      "least_reassignment_gains_minor": [
+        18,
+        7,
+        17
+      ],
+      "balanced_gains_minor": [
+        18,
+        12,
+        12
+      ]
+    },
+    {
+      "units": [
+        24,
+        14,
+        28
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        18,
+        -2,
+        26
+      ],
+      "least_reassignment_gains_minor": [
+        18,
+        5,
+        19
+      ],
+      "balanced_gains_minor": [
+        18,
+        10,
+        14
+      ]
+    },
+    {
+      "units": [
+        24,
+        13,
+        29
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        18,
+        -4,
+        28
+      ],
+      "least_reassignment_gains_minor": [
+        18,
+        3,
+        21
+      ],
+      "balanced_gains_minor": [
+        18,
+        8,
+        16
+      ]
+    },
+    {
+      "units": [
+        24,
+        12,
+        30
+      ],
+      "whole_packs": true,
+      "equal_gains_minor": [
+        18,
+        -6,
+        30
+      ],
+      "least_reassignment_gains_minor": [
+        18,
+        1,
+        23
+      ],
+      "balanced_gains_minor": [
+        18,
+        6,
+        18
+      ]
+    },
+    {
+      "units": [
+        23,
+        18,
+        25
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        16,
+        6,
+        20
+      ],
+      "least_reassignment_gains_minor": [
+        16,
+        13,
+        13
+      ],
+      "balanced_gains_minor": [
+        16,
+        18,
+        8
+      ]
+    },
+    {
+      "units": [
+        23,
+        17,
+        26
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        16,
+        4,
+        22
+      ],
+      "least_reassignment_gains_minor": [
+        16,
+        11,
+        15
+      ],
+      "balanced_gains_minor": [
+        16,
+        16,
+        10
+      ]
+    },
+    {
+      "units": [
+        23,
+        16,
+        27
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        16,
+        2,
+        24
+      ],
+      "least_reassignment_gains_minor": [
+        16,
+        9,
+        17
+      ],
+      "balanced_gains_minor": [
+        16,
+        14,
+        12
+      ]
+    },
+    {
+      "units": [
+        23,
+        15,
+        28
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        16,
+        0,
+        26
+      ],
+      "least_reassignment_gains_minor": [
+        16,
+        7,
+        19
+      ],
+      "balanced_gains_minor": [
+        16,
+        12,
+        14
+      ]
+    },
+    {
+      "units": [
+        23,
+        14,
+        29
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        16,
+        -2,
+        28
+      ],
+      "least_reassignment_gains_minor": [
+        16,
+        5,
+        21
+      ],
+      "balanced_gains_minor": [
+        16,
+        10,
+        16
+      ]
+    },
+    {
+      "units": [
+        23,
+        13,
+        30
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        16,
+        -4,
+        30
+      ],
+      "least_reassignment_gains_minor": [
+        16,
+        3,
+        23
+      ],
+      "balanced_gains_minor": [
+        16,
+        8,
+        18
+      ]
+    },
+    {
+      "units": [
+        22,
+        18,
+        26
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        14,
+        6,
+        22
+      ],
+      "least_reassignment_gains_minor": [
+        14,
+        13,
+        15
+      ],
+      "balanced_gains_minor": [
+        14,
+        18,
+        10
+      ]
+    },
+    {
+      "units": [
+        22,
+        17,
+        27
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        14,
+        4,
+        24
+      ],
+      "least_reassignment_gains_minor": [
+        14,
+        11,
+        17
+      ],
+      "balanced_gains_minor": [
+        14,
+        16,
+        12
+      ]
+    },
+    {
+      "units": [
+        22,
+        16,
+        28
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        14,
+        2,
+        26
+      ],
+      "least_reassignment_gains_minor": [
+        14,
+        9,
+        19
+      ],
+      "balanced_gains_minor": [
+        14,
+        14,
+        14
+      ]
+    },
+    {
+      "units": [
+        22,
+        15,
+        29
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        14,
+        0,
+        28
+      ],
+      "least_reassignment_gains_minor": [
+        14,
+        7,
+        21
+      ],
+      "balanced_gains_minor": [
+        14,
+        12,
+        16
+      ]
+    },
+    {
+      "units": [
+        22,
+        14,
+        30
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        14,
+        -2,
+        30
+      ],
+      "least_reassignment_gains_minor": [
+        14,
+        5,
+        23
+      ],
+      "balanced_gains_minor": [
+        14,
+        10,
+        18
+      ]
+    },
+    {
+      "units": [
+        21,
+        18,
+        27
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        12,
+        6,
+        24
+      ],
+      "least_reassignment_gains_minor": [
+        12,
+        13,
+        17
+      ],
+      "balanced_gains_minor": [
+        12,
+        18,
+        12
+      ]
+    },
+    {
+      "units": [
+        21,
+        17,
+        28
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        12,
+        4,
+        26
+      ],
+      "least_reassignment_gains_minor": [
+        12,
+        11,
+        19
+      ],
+      "balanced_gains_minor": [
+        12,
+        16,
+        14
+      ]
+    },
+    {
+      "units": [
+        21,
+        16,
+        29
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        12,
+        2,
+        28
+      ],
+      "least_reassignment_gains_minor": [
+        12,
+        9,
+        21
+      ],
+      "balanced_gains_minor": [
+        12,
+        14,
+        16
+      ]
+    },
+    {
+      "units": [
+        21,
+        15,
+        30
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        12,
+        0,
+        30
+      ],
+      "least_reassignment_gains_minor": [
+        12,
+        7,
+        23
+      ],
+      "balanced_gains_minor": [
+        12,
+        12,
+        18
+      ]
+    },
+    {
+      "units": [
+        20,
+        18,
+        28
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        10,
+        6,
+        26
+      ],
+      "least_reassignment_gains_minor": [
+        10,
+        13,
+        19
+      ],
+      "balanced_gains_minor": [
+        10,
+        18,
+        14
+      ]
+    },
+    {
+      "units": [
+        20,
+        17,
+        29
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        10,
+        4,
+        28
+      ],
+      "least_reassignment_gains_minor": [
+        10,
+        11,
+        21
+      ],
+      "balanced_gains_minor": [
+        10,
+        16,
+        16
+      ]
+    },
+    {
+      "units": [
+        20,
+        16,
+        30
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        10,
+        2,
+        30
+      ],
+      "least_reassignment_gains_minor": [
+        10,
+        9,
+        23
+      ],
+      "balanced_gains_minor": [
+        10,
+        14,
+        18
+      ]
+    },
+    {
+      "units": [
+        19,
+        18,
+        29
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        8,
+        6,
+        28
+      ],
+      "least_reassignment_gains_minor": [
+        8,
+        13,
+        21
+      ],
+      "balanced_gains_minor": [
+        8,
+        18,
+        16
+      ]
+    },
+    {
+      "units": [
+        19,
+        17,
+        30
+      ],
+      "whole_packs": false,
+      "equal_gains_minor": [
+        8,
+        4,
+        30
+      ],
+      "least_reassignment_gains_minor": [
+        8,
+        11,
+        23
+      ],
+      "balanced_gains_minor": [
+        8,
+        16,
+        18
+      ]
+    },
+    {
+      "units": [
+        18,
+        18,
+        30
+      ],
+      "whole_packs": true,
+      "equal_gains_minor": [
+        6,
+        6,
+        30
+      ],
+      "least_reassignment_gains_minor": [
+        6,
+        13,
+        23
+      ],
+      "balanced_gains_minor": [
+        6,
+        18,
+        18
+      ]
+    }
+  ]
+}

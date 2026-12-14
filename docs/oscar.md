@@ -51,7 +51,7 @@ Use the stock record ID printed by `create`. The lab refuses to overwrite a file
 Test in a staging copy first. Install the [optional Oscar dependencies](https://pypi.org/project/django-oscar/) in the shop's Python environment. Add `"humanai_coordination.oscar_store"` to `INSTALLED_APPS` after the Oscar partner app. Check your migration plan before applying it.
 
 ```sh
-pip install 'humanai-coordination[oscar] @ https://github.com/M-Colley/humanai-coordination/releases/download/v0.5.0/humanai_coordination-0.5.0-py3-none-any.whl'
+pip install 'humanai-coordination[oscar] @ https://github.com/M-Colley/humanai-coordination/releases/download/v0.6.0/humanai_coordination-0.6.0-py3-none-any.whl'
 python manage.py migrate oscar_store --plan
 python manage.py migrate oscar_store
 ```
@@ -75,7 +75,7 @@ uv run --locked --all-groups --with 'psycopg[binary]==3.3.10' pytest -q -rs test
 
 ## Review demand and close a pickup
 
-Run the service in the shop environment. Use the supplier files for all three commands. Keep the service running for household retrieval.
+Run the service in the shop environment. Use the supplier files for all three commands. Keep the shop running until the coordinator has retrieved the first final signed statement. The coordinator can then serve the same verified statement from its journal while the shop is offline.
 
 ```sh
 python manage.py humanai_shop serve --stockrecord 1 --round round.json --key supplier.key --supply policy.json --tls tls --port 8711 --alternative option.json
@@ -108,4 +108,4 @@ humanai-outcome record --vault owner.vault --round buyer-alternative.json --need
 
 The household count must follow both the pickup start and the signed timestamp. The quantity received cannot exceed the household reservation or the signed group count. The owner reports actual payment, travel and remaining stock. Owners can [select this outcome](outcomes.md) when reviewing another purchase. A household can save its own account without attaching a supplier statement. The signed statement remains optional.
 
-Keep the keys, proof files, journals and shop data private. Files outside the encrypted Twin can reveal transaction details. The coordinator sees household limits and quantities. The supplier trusts the coordinator's attestation of approvals. Separate household reports can sum to more than the signed group total because each vault stays private. The experiment compares all counts only in disposable synthetic data.
+Keep the keys, proof files, journals and shop data private. Files outside the encrypted Twin can reveal transaction details. The coordinator sees household limits and quantities. The supplier trusts the coordinator's attestation of approvals. Separate household reports can sum to more than the signed group total because each vault stays private. Owners can [check whether their reports agree with the supplier's count](counts.md). Enrollment and masked submission are separate choices. A small group or a known delivery can reveal an individual's count.

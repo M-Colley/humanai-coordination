@@ -32,5 +32,11 @@
   ],
   "verified_owner_vaults": 3,
   "signed_handoffs_retrieved": 3,
+  "count_check": {
+    "members": 3,
+    "status": "matched",
+    "verified_households": 3,
+    "shop_online": false
+  },
   "same_handoff_on_retry": true
 }
