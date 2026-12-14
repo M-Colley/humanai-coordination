@@ -1,0 +1,165 @@
+{
+  "synthetic": true,
+  "protocol": "private-pickup-v1",
+  "currency": "GBP",
+  "phase": "verified",
+  "households": 3,
+  "stock_notes_per_household": 4,
+  "local_units": [
+    24,
+    18,
+    30
+  ],
+  "public_comparison_minor": 29,
+  "verified_totals": [
+    72,
+    72,
+    72
+  ],
+  "quotes_minor": [
+    27,
+    28
+  ],
+  "selected_unit_minor": 27,
+  "shares_minor": [
+    30,
+    18,
+    42
+  ],
+  "minimum_gains_before_private_expenses_minor": [
+    6,
+    6,
+    6
+  ],
+  "refused_extra_minor": 6,
+  "commitment_unchanged_at_same_quantity_with_other_affordable_limits": true,
+  "negative_checks": {
+    "different_benchmark_rejected": true,
+    "below_offer_price_cap_rejected": true,
+    "missing_contribution_rejected": true,
+    "missing_supplier_price_rejected": true,
+    "below_minimum_rejected": true,
+    "missing_approval_rejected": true,
+    "different_plan_rejected": true,
+    "supplier_rejected_removed_signature": true
+  },
+  "supplier": {
+    "open_demand_before_approval": 72,
+    "held_before_approval": 0,
+    "held_after_retry": 72,
+    "available_after_retry": 28,
+    "identical_receipt_after_expiry": true,
+    "signed_collected": 66,
+    "signed_released": 6,
+    "modeled_gain_minor": 28
+  },
+  "approvals_verified_per_buyer": 3,
+  "reported_units": [
+    24,
+    12,
+    30
+  ],
+  "household_gains_minor": [
+    18,
+    6,
+    18
+  ],
+  "outcomes_verified_after_reopen": 3,
+  "later_decision": {
+    "days": 5,
+    "units": [
+      24,
+      24,
+      30
+    ],
+    "if_waiting_one_more_day": [
+      "ready",
+      "delayed",
+      "ready"
+    ],
+    "caps_without_pickup_costs_minor": [
+      28,
+      28,
+      28
+    ],
+    "caps_with_selected_costs_minor": [
+      27,
+      27,
+      27
+    ],
+    "withdrawals_checked": 3
+  },
+  "shared_payload_fields": {
+    "demand-enrollment": [
+      "context",
+      "public_key"
+    ],
+    "masked-demand": [
+      "masked",
+      "transcript"
+    ],
+    "request": [
+      "currency",
+      "expires_at",
+      "pickup",
+      "quantity",
+      "region",
+      "roster_id",
+      "sku"
+    ],
+    "quote": [
+      "currency",
+      "expires_at",
+      "pickup",
+      "quantity",
+      "region",
+      "request_id",
+      "roster_id",
+      "sku",
+      "unit_minor"
+    ],
+    "demand-commitment": [
+      "commitment",
+      "comparison_minor",
+      "fee_rule",
+      "quote_id"
+    ],
+    "approval": [
+      "offer_id",
+      "plan_id",
+      "proposal_id"
+    ],
+    "reservation": [
+      "consent",
+      "currency",
+      "expires_at",
+      "pickup",
+      "quantity",
+      "quote_id",
+      "region",
+      "request_id",
+      "roster_id",
+      "sku",
+      "unit_minor"
+    ],
+    "receipt": [
+      "currency",
+      "expires_at",
+      "pickup",
+      "quantity",
+      "quote_id",
+      "region",
+      "request_id",
+      "reservation_id",
+      "roster_id",
+      "sku",
+      "unit_minor"
+    ],
+    "handoff": [
+      "collected",
+      "receipt_id",
+      "recorded_at",
+      "released"
+    ]
+  }
+}

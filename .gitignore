@@ -14,3 +14,16 @@ private/
 *-need.json
 need.json
 need.json.pickup*
+# Synthetic page output and local negotiation artifacts
+/private-lab.html
+policy.json
+demand-enrollment.*.json
+masked-demand.*.json
+masked-vote.*.json
+demand-commitment.*.json
+approval.*.json
+reservation.*.json
+request.*.json
+quote.*.json
+receipt.*.json
+not-selected.*.json

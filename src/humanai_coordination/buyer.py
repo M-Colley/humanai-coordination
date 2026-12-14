@@ -12,12 +12,22 @@ def inspect_update(round_, need, update):
     """Independently verify what happened to this owner's need."""
     buyer = need["sender"]
     _need(_read(round_, need, "need", round_.buyers, round_.coordinator))
-    payload = _read(round_, update, "update", (round_.coordinator,), buyer)
+    private = isinstance(update, dict) and update.get("kind") == "private-receipt"
+    if private:
+        payload = _read(round_, update, "private-receipt", (buyer,), buyer)
+    else:
+        payload = _read(round_, update, "update", (round_.coordinator,), buyer)
     _shape(payload, "delivery", "result")
     result = payload["result"]
     if not isinstance(result, dict):
         raise ValueError("Invalid result.")
     phase = result.get("phase")
+    proposal = result.get("proposal")
+    local = isinstance(proposal, dict) and proposal.get("kind") == "private-proposal"
+    if private != local or (
+        private and (phase != "reserved" or payload["delivery"] != message_id(need))
+    ):
+        raise ValueError("Use this owner's complete private pickup proof.")
     if phase == "withdrawn":
         _shape(result, "phase", "withdrawal")
         withdrawn = _read(
@@ -52,7 +62,6 @@ def inspect_update(round_, need, update):
         report["alternative"] = option.to_dict()
         extra = ("alternative",)
     _shape(result, "phase", "proposal", "approval", *extra)
-    proposal = result["proposal"]
     if proposal is not None:
         report["terms"] = market.review(round_, need, proposal)
     if result["approval"] is not None:

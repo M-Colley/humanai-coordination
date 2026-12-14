@@ -7,6 +7,7 @@ import json
 import sqlite3
 import sys
 import warnings
+from contextlib import nullcontext
 from pathlib import Path
 
 from websockets.exceptions import WebSocketException
@@ -39,9 +40,30 @@ def _unlock(path):
 
 
 def _record(args):
+    paths = (args.round, args.need, args.proof)
+    if args.case is not None:
+        from . import private_case
+
+        if any(paths):
+            raise ValueError("Use --case alone or supply --round, --need and --proof together.")
+        if args.case.resolve() == args.vault.resolve() or args.case.samefile(args.vault):
+            raise ValueError(
+                "Choose separate vaults for the private case and household outcomes."
+            )
+        print("Unlock the private pickup case.", file=sys.stderr)
+        with _unlock(args.case) as case:
+            revision = case.revision()
+            round_, need, proof = private_case.evidence(case)
+            return _review(args, round_, need, proof, case.guard_revision(revision))
+    if not all(paths):
+        raise ValueError("Supply --case or all three of --round, --need and --proof.")
     round_ = Round.from_dict(_configuration(args.round))
     need = _message(args.need)
     proof = _message(args.proof)
+    return _review(args, round_, need, proof, nullcontext())
+
+
+def _review(args, round_, need, proof, guard):
     handoff = _message(args.handoff) if args.handoff else None
     print(
         f"Enter counts for your household. Give costs in minor units of {round_.currency}. "
@@ -86,7 +108,9 @@ def _record(args):
         != "SAVE"
     ):
         raise ValueError("Cancelled before saving.")
-    with _unlock(args.vault) as vault:
+    if args.case is not None:
+        print("Unlock the household vault to save the outcome.", file=sys.stderr)
+    with _unlock(args.vault) as vault, guard:
         uid, inserted = outcomes.save(
             vault, round_, need, proof, confirm=report["preview_id"], **fields
         )
@@ -166,8 +190,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     record = commands.add_parser("record", help="review and save a pickup outcome")
-    for name in ("vault", "round", "need", "proof"):
-        record.add_argument(f"--{name}", type=Path, required=True)
+    record.add_argument("--vault", type=Path, required=True)
+    record.add_argument(
+        "--case", type=Path, help="encrypted pickup case replacing --round, --need and --proof"
+    )
+    for name in ("round", "need", "proof"):
+        record.add_argument(f"--{name}", type=Path)
     record.add_argument("--handoff", type=Path, help="supplier-signed group pickup result")
     show = commands.add_parser("show", help="check the evidence and display the local outcome")
     show.add_argument("--vault", type=Path, required=True)

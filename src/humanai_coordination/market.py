@@ -207,6 +207,8 @@ class Round:
         return terms
 
     def require_open(self, now=None):
+        if now is not None and (type(now) not in (float, int) or not 0 <= now <= 2**53 - 1):
+            raise ValueError("Use a valid timestamp for this round.")
         if (time() if now is None else now) >= self.expires_at:
             raise ValueError("This coordination round has expired.")
 
@@ -571,7 +573,16 @@ def review(round_, own_need, proposal):
     """Verify the signed supplier terms against this buyer's original limits."""
     terms = _need(_read(round_, own_need, "need", round_.buyers, round_.coordinator))
     buyer = own_need["sender"]
-    payload = _read(round_, proposal, "proposal", (round_.coordinator,), buyer)
+    private = isinstance(proposal, dict) and proposal.get("kind") == "private-proposal"
+    if private:
+        payload = _read(round_, proposal, "private-proposal", (buyer,), buyer)
+        rule = payload.pop("fee_rule", None)
+        comparison = _integer(
+            payload.pop("comparison_minor", None), 2, _MAX_UNIT_MINOR, "public benchmark"
+        )
+    else:
+        payload = _read(round_, proposal, "proposal", (round_.coordinator,), buyer)
+        comparison = rule = None
     _shape(
         payload,
         "need_id",
@@ -606,10 +617,32 @@ def review(round_, own_need, proposal):
             local["share_minor"],
             local["allocation_id"],
         )
+    if private:
+        from .private_share import share
+
+        charge = share(
+            round_,
+            buyer,
+            terms["quantity"],
+            quote_payload["quantity"],
+            quote_payload["unit_minor"],
+            comparison,
+            rule=rule,
+        )
+        if split and split["share_minor"] != charge:
+            raise ValueError("The private expense share differs from the agreed benchmark.")
     if round_.approval_keys:
         from . import consent
 
-        consent.review(round_, buyer, terms, split, signed_quote, payload["plan"])
+        consent.review(
+            round_,
+            buyer,
+            terms,
+            split,
+            signed_quote,
+            payload["plan"],
+            private_policy=[comparison, rule] if private else None,
+        )
     expected = _review_payload(
         message_id(own_need),
         terms,
@@ -629,6 +662,7 @@ def review(round_, own_need, proposal):
         "total_minor": payload["total_minor"],
         "savings_minor": payload["savings_minor"],
         **({"pool": split} if split else {}),
+        **({"comparison_minor": comparison, "fee_rule": rule} if private else {}),
         **({"plan_id": payload["plan"]["plan_id"]} if round_.approval_keys else {}),
         **round_.terms,
     }
@@ -701,6 +735,8 @@ def _accepted(round_, needs, proposals, decisions):
     buyers = _needs(round_, messages)
     by_sender = {}
     for proposal in proposals:
+        if proposal.get("kind") == "private-proposal":
+            raise ValueError("Private proposals must stay with the household.")
         recipient = proposal.get("recipient")
         if recipient not in buyers or recipient in by_sender:
             raise ValueError("Supply one proposal for each participating buyer.")

@@ -1,0 +1,71 @@
+{
+  "protocol": "private-pickup-processes-v1",
+  "synthetic": true,
+  "phase": "reserved",
+  "concurrent_roles": 5,
+  "owner_vaults": 3,
+  "encrypted_order_vaults": 3,
+  "wrong_order_passphrase_rejected": true,
+  "plaintext_evidence_markers_found": false,
+  "wrong_sound_blocked_before_join": true,
+  "owner_decline_blocked_before_join": true,
+  "matched_paired_reminder": true,
+  "quantity": 72,
+  "unit_minor": 27,
+  "public_comparison_minor": 29,
+  "synthetic_household_quantities": [
+    24,
+    18,
+    30
+  ],
+  "private_comparison_minor": 30,
+  "personal_costs_minor": [
+    0,
+    0,
+    31
+  ],
+  "fee_rule": "weighted",
+  "unanimous_support": {
+    "benchmark": false,
+    "weighted": true,
+    "equal": true
+  },
+  "shares_minor": [
+    30,
+    24,
+    36
+  ],
+  "minimum_net_savings_minor": [
+    24,
+    12,
+    5
+  ],
+  "verified_approvals_per_owner": 3,
+  "board_message_counts": {
+    "approval": 3,
+    "demand-commitment": 3,
+    "demand-enrollment": 3,
+    "masked-demand": 3,
+    "masked-vote": 3,
+    "quote": 1,
+    "receipt": 1,
+    "request": 1,
+    "reservation": 1
+  },
+  "store_message_types": [
+    "quote",
+    "receipt",
+    "request",
+    "reservation"
+  ],
+  "ledger_entries": 1,
+  "receipt_recovery": {
+    "restarted_roles": 5,
+    "identical_receipts": true,
+    "recovered_decisions_without_proof": 3,
+    "identical_signed_messages": true,
+    "distinct_encrypted_files": true,
+    "idempotent_retry": true,
+    "unchanged_stock_ledger": true
+  }
+}

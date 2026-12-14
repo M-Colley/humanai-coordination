@@ -104,13 +104,14 @@ def plans(round_, cohort, split, quote):
     }
 
 
-def _plan_id(round_, commitments, quote):
+def _plan_id(round_, commitments, quote, *, private_policy=None):
     return _digest(
         b"approval-plan",
         {
             "agreement": market._agreement(round_),
             "quote_id": message_id(quote),
             "commitments": commitments,
+            **({"private_policy": private_policy} if private_policy is not None else {}),
         },
     )
 
@@ -124,7 +125,7 @@ def _sum(commitments):
     return total
 
 
-def review(round_, owner, need, split, quote, plan):
+def review(round_, owner, need, split, quote, plan, *, private_policy=None):
     market._shape(plan, "commitments", "opening", "plan_id")
     vector = plan["commitments"]
     if (
@@ -133,7 +134,7 @@ def review(round_, owner, need, split, quote, plan):
         or not all(type(item) is str for item in vector)
     ):
         raise ValueError("Expected one amount commitment per invited household.")
-    if _plan_id(round_, vector, quote) != plan["plan_id"]:
+    if _plan_id(round_, vector, quote, private_policy=private_policy) != plan["plan_id"]:
         raise ValueError("The common plan differs from the signed offer.")
     fee = split["share_minor"] if split else 0
     if split and split["allocation_id"] != plan["plan_id"]:

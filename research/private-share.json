@@ -1,0 +1,488 @@
+{
+  "protocol": "private-share-v1",
+  "synthetic": true,
+  "currency": "GBP",
+  "grid": {
+    "quantities": [
+      [
+        24,
+        18,
+        30
+      ],
+      [
+        24,
+        24,
+        24
+      ],
+      [
+        12,
+        24,
+        36
+      ],
+      [
+        6,
+        30,
+        36
+      ]
+    ],
+    "quoted_unit_minor": 27,
+    "public_comparison_minor": 29,
+    "private_unit_minor_per_household": [
+      28,
+      29,
+      30
+    ],
+    "private_extra_minor_per_household": [
+      0,
+      7
+    ],
+    "shared_expense_minor": [
+      30,
+      90,
+      105
+    ],
+    "planned_shortfall_units": [
+      0,
+      3,
+      6
+    ]
+  },
+  "assumptions": [
+    "Each grid point counts once. Quantities follow signing key order. Prices and costs use pence.",
+    "Each private price limit is one penny below the corresponding reference. Every quote meets the limits.",
+    "The central allocator knows private prices. The benchmark uses the public comparison price. Weighted fees charge one penny per requested unit and divide the remaining cost or credit evenly. Equal fees divide the expense by three.",
+    "The simulation selects the first approved rule in benchmark, weighted, equal order. It evaluates the decisions without simulating the network.",
+    "For a declined negotiation, hypothetical loss from ignoring the veto uses the first proposal with a valid split.",
+    "All policies apply each owner's private veto after splitting expenses. Owners require at least one penny after all costs for every permitted delivery.",
+    "Owners pay for received items and their fixed expenses. The comparison excludes replacement costs and supplier welfare.",
+    "Feasibility allows any nonnegative whole-penny division under full information about private costs and prices.",
+    "Delivery counts enumerate all distributions by case. The stress test removes exactly four more units than planned.",
+    "These synthetic counts do not estimate real-world frequencies."
+  ],
+  "cases": 7776,
+  "feasible_cases": 5195,
+  "methods": {
+    "local_public_price": {
+      "no_split": 3240,
+      "private_veto": 3030,
+      "accepted": 1506,
+      "dropped": 6270,
+      "feasible_but_dropped": 3689,
+      "cases_with_loss_if_veto_ignored": 2885,
+      "accepted_deliveries": 41728,
+      "accepted_deliveries_with_loss": 0,
+      "accepted_deliveries_without_positive_gain_for_everyone": 0,
+      "stress_deliveries_after_acceptance": 52014,
+      "stress_deliveries_with_loss": 2406,
+      "stress_deliveries_without_positive_gain_for_everyone": 3596
+    },
+    "weighted": {
+      "no_split": 1728,
+      "private_veto": 4078,
+      "accepted": 1970,
+      "dropped": 5806,
+      "feasible_but_dropped": 3225,
+      "cases_with_loss_if_veto_ignored": 3938,
+      "accepted_deliveries": 57416,
+      "accepted_deliveries_with_loss": 0,
+      "accepted_deliveries_without_positive_gain_for_everyone": 0,
+      "stress_deliveries_after_acceptance": 69690,
+      "stress_deliveries_with_loss": 2987,
+      "stress_deliveries_without_positive_gain_for_everyone": 4553
+    },
+    "equal_fees": {
+      "no_split": 648,
+      "private_veto": 4875,
+      "accepted": 2253,
+      "dropped": 5523,
+      "feasible_but_dropped": 2942,
+      "cases_with_loss_if_veto_ignored": 4802,
+      "accepted_deliveries": 63612,
+      "accepted_deliveries_with_loss": 0,
+      "accepted_deliveries_without_positive_gain_for_everyone": 0,
+      "stress_deliveries_after_acceptance": 77904,
+      "stress_deliveries_with_loss": 4552,
+      "stress_deliveries_without_positive_gain_for_everyone": 6437
+    },
+    "central_private_prices": {
+      "no_split": 1760,
+      "private_veto": 1162,
+      "accepted": 4854,
+      "dropped": 2922,
+      "feasible_but_dropped": 341,
+      "cases_with_loss_if_veto_ignored": 1011,
+      "accepted_deliveries": 125310,
+      "accepted_deliveries_with_loss": 0,
+      "accepted_deliveries_without_positive_gain_for_everyone": 0,
+      "stress_deliveries_after_acceptance": 162522,
+      "stress_deliveries_with_loss": 8473,
+      "stress_deliveries_without_positive_gain_for_everyone": 11447
+    },
+    "masked_negotiation": {
+      "no_split": 648,
+      "private_veto": 4373,
+      "accepted": 2755,
+      "dropped": 5021,
+      "feasible_but_dropped": 2440,
+      "cases_with_loss_if_veto_ignored": 4224,
+      "accepted_deliveries": 77684,
+      "accepted_deliveries_with_loss": 0,
+      "accepted_deliveries_without_positive_gain_for_everyone": 0,
+      "stress_deliveries_after_acceptance": 95544,
+      "stress_deliveries_with_loss": 5488,
+      "stress_deliveries_without_positive_gain_for_everyone": 7848,
+      "selections": {
+        "benchmark": 1506,
+        "weighted": 698,
+        "equal": 551
+      }
+    }
+  },
+  "local_vs_equal_acceptance": {
+    "local_only": 389,
+    "equal_only": 1136,
+    "both": 1117,
+    "neither": 5134
+  },
+  "examples": [
+    {
+      "quantities": [
+        24,
+        18,
+        30
+      ],
+      "shortfall": 6,
+      "shared_expense": 90,
+      "private_prices": [
+        29,
+        29,
+        29
+      ],
+      "private_expenses": [
+        0,
+        0,
+        0
+      ],
+      "feasible": true,
+      "outcomes": {
+        "local_public_price": {
+          "status": "accepted",
+          "fees": [
+            30,
+            18,
+            42
+          ],
+          "minimum_private_gains": [
+            6,
+            6,
+            6
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 0,
+            "any_nonpositive_gain": 0
+          },
+          "stress_after_acceptance": {
+            "deliveries": 66,
+            "any_loss": 3,
+            "any_nonpositive_gain": 9
+          }
+        },
+        "weighted": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            24,
+            36
+          ],
+          "minimum_private_gains": [
+            6,
+            0,
+            12
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 0,
+            "any_nonpositive_gain": 1
+          }
+        },
+        "equal_fees": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            30,
+            30
+          ],
+          "minimum_private_gains": [
+            6,
+            -6,
+            18
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 10,
+            "any_nonpositive_gain": 20
+          }
+        },
+        "central_private_prices": {
+          "status": "accepted",
+          "fees": [
+            30,
+            18,
+            42
+          ],
+          "minimum_private_gains": [
+            6,
+            6,
+            6
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 0,
+            "any_nonpositive_gain": 0
+          },
+          "stress_after_acceptance": {
+            "deliveries": 66,
+            "any_loss": 3,
+            "any_nonpositive_gain": 9
+          }
+        },
+        "masked_negotiation": {
+          "status": "accepted",
+          "fees": [
+            30,
+            18,
+            42
+          ],
+          "minimum_private_gains": [
+            6,
+            6,
+            6
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 0,
+            "any_nonpositive_gain": 0
+          },
+          "stress_after_acceptance": {
+            "deliveries": 66,
+            "any_loss": 3,
+            "any_nonpositive_gain": 9
+          },
+          "selected_rule": "benchmark"
+        }
+      }
+    },
+    {
+      "quantities": [
+        24,
+        18,
+        30
+      ],
+      "shortfall": 6,
+      "shared_expense": 90,
+      "private_prices": [
+        29,
+        29,
+        29
+      ],
+      "private_expenses": [
+        7,
+        0,
+        0
+      ],
+      "feasible": true,
+      "outcomes": {
+        "local_public_price": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            18,
+            42
+          ],
+          "minimum_private_gains": [
+            -1,
+            6,
+            6
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 1,
+            "any_nonpositive_gain": 1
+          }
+        },
+        "weighted": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            24,
+            36
+          ],
+          "minimum_private_gains": [
+            -1,
+            0,
+            12
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 1,
+            "any_nonpositive_gain": 2
+          }
+        },
+        "equal_fees": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            30,
+            30
+          ],
+          "minimum_private_gains": [
+            -1,
+            -6,
+            18
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 11,
+            "any_nonpositive_gain": 21
+          }
+        },
+        "central_private_prices": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            18,
+            42
+          ],
+          "minimum_private_gains": [
+            -1,
+            6,
+            6
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 1,
+            "any_nonpositive_gain": 1
+          }
+        },
+        "masked_negotiation": {
+          "selected_rule": null,
+          "status": "private_veto",
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 1,
+            "any_nonpositive_gain": 1
+          }
+        }
+      }
+    },
+    {
+      "quantities": [
+        24,
+        18,
+        30
+      ],
+      "shortfall": 6,
+      "shared_expense": 90,
+      "private_prices": [
+        30,
+        28,
+        30
+      ],
+      "private_expenses": [
+        0,
+        0,
+        0
+      ],
+      "feasible": true,
+      "outcomes": {
+        "local_public_price": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            18,
+            42
+          ],
+          "minimum_private_gains": [
+            24,
+            -6,
+            30
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 56,
+            "any_nonpositive_gain": 84
+          }
+        },
+        "weighted": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            24,
+            36
+          ],
+          "minimum_private_gains": [
+            24,
+            -12,
+            36
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 84,
+            "any_nonpositive_gain": 84
+          }
+        },
+        "equal_fees": {
+          "status": "private_veto",
+          "fees": [
+            30,
+            30,
+            30
+          ],
+          "minimum_private_gains": [
+            24,
+            -18,
+            42
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 84,
+            "any_nonpositive_gain": 84
+          }
+        },
+        "central_private_prices": {
+          "status": "accepted",
+          "fees": [
+            36,
+            0,
+            54
+          ],
+          "minimum_private_gains": [
+            18,
+            12,
+            18
+          ],
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 0,
+            "any_nonpositive_gain": 0
+          },
+          "stress_after_acceptance": {
+            "deliveries": 66,
+            "any_loss": 0,
+            "any_nonpositive_gain": 0
+          }
+        },
+        "masked_negotiation": {
+          "selected_rule": null,
+          "status": "private_veto",
+          "if_booked_before_veto": {
+            "deliveries": 84,
+            "any_loss": 56,
+            "any_nonpositive_gain": 84
+          }
+        }
+      }
+    }
+  ]
+}
