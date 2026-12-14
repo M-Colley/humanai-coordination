@@ -484,7 +484,7 @@ def verify(root, interactive=False):
     _controls(root, active, jobs[active])
     if interactive:
         print(
-            "You represent the third synthetic household. The agents use disposable local files. No money moves. Respond to each prompt within 90 seconds. Any other answer ends the practice.",
+            "You represent the third synthetic household. The agents use disposable local files. No money moves. Complete all three decisions within 90 seconds. Any other answer ends the practice.",
             file=sys.stderr,
             flush=True,
         )

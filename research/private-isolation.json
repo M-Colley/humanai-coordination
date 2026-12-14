@@ -1,0 +1,18 @@
+{
+  "protocol": "private-isolation-v1",
+  "synthetic": true,
+  "roles": 5,
+  "distinct_mount_pid_and_network_namespaces": true,
+  "internal_network": true,
+  "published_ports": 0,
+  "private_role_mounts_per_container": 1,
+  "signed_client_invitations": 4,
+  "separate_vault_passwords": 3,
+  "household_board_messages": 19,
+  "supplier_messages": 4,
+  "verified_owner_receipts": 3,
+  "ledger_entries": 1,
+  "quantity": 72,
+  "unit_minor": 27,
+  "fee_rule": "weighted"
+}

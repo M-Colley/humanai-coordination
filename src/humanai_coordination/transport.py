@@ -77,7 +77,7 @@ def certificate(directory, host):
 class Endpoint:
     host: str
     port: int
-    certificate: Path
+    certificate: Path | bytes
 
     def __post_init__(self):
         if not isinstance(self.host, str):
@@ -98,43 +98,54 @@ class Endpoint:
         return f"wss://{host}:{self.port}/v1"
 
 
-def _path(round_):
+def _path(round_, protocol=None):
+    if protocol is not None:
+        if protocol not in ("private-board", "private-store"):
+            raise ValueError("Unknown private channel.")
+        return "/v1/" + protocol
     if round_.pickup is not None and round_.pickup.previous_round_id is not None:
         return "/v1/pickup"
     return "/v1"
 
 
-async def exchange(round_, owner, peer, endpoint, body, *, send_guard=nullcontext):
+async def exchange(round_, owner, peer, endpoint, body, *, send_guard=nullcontext, protocol=None):
     """Authenticate the server and agreed terms before releasing a signed action."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.load_verify_locations(cafile=str(endpoint.certificate))
+    if isinstance(endpoint.certificate, bytes):
+        context.load_verify_locations(cadata=endpoint.certificate)
+    else:
+        context.load_verify_locations(cafile=str(endpoint.certificate))
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     async with (
         asyncio.timeout(24),
         connect(
-            endpoint.uri.removesuffix("/v1") + _path(round_), ssl=context, proxy=None, **_SOCKET
+            endpoint.uri.removesuffix("/v1") + _path(round_, protocol),
+            ssl=context,
+            proxy=None,
+            **_SOCKET,
         ) as ws,
     ):
         greeting = decode_message(await ws.recv())
         hello = _read(round_, greeting, "hello", (peer,), None)
-        _shape(hello, "nonce", "agreement")
+        if protocol is None:
+            _shape(hello, "nonce", "agreement")
+        else:
+            _shape(hello, "nonce", "agreement", "protocol")
+            if hello["protocol"] != protocol:
+                raise ValueError("The peer announced a different private channel.")
         _key(hello["nonce"])
         if hello["agreement"] != _agreement(round_, supplier=peer in round_.suppliers):
             raise ValueError("The peer has different round terms or supplier keys.")
-        signed = owner.sign(
-            "deliver",
-            round_.round_id,
-            {
-                "hello": message_id(greeting),
-                "action": body,
-            },
-            peer,
-        )
-        # Recheck revocable evidence after peer authentication. The critical
-        # section covers publication of one bounded frame, never response time.
-        frame = _canonical(signed)
+        # A private decision can be prepared lazily, after authentication and
+        # a final revision check. Release the guard before waiting for a reply.
         with send_guard():
-            await ws.send(frame)
+            signed = owner.sign(
+                "deliver",
+                round_.round_id,
+                {"hello": message_id(greeting), "action": body() if callable(body) else body},
+                peer,
+            )
+            await ws.send(_canonical(signed))
         reply = decode_message(await ws.recv())
         payload = _read(round_, reply, "update", (peer,), owner.public_key)
         _shape(payload, "delivery", "result")
@@ -145,17 +156,26 @@ async def exchange(round_, owner, peer, endpoint, body, *, send_guard=nullcontex
 
 @asynccontextmanager
 async def listen(
-    round_, identity, peers, handler, directory, *, host="127.0.0.1", port=0, alternative=None
+    round_,
+    identity,
+    peers,
+    handler,
+    directory,
+    *,
+    host="127.0.0.1",
+    port=0,
+    alternative=None,
+    protocol=None,
 ):
     """Start one role. The peer proves identity on each connection, including status reads."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(directory / "public.pem", directory / "server.key")
 
-    routes = {_path(round_): (round_, handler)}
+    routes = {_path(round_, protocol): (round_, handler)}
     if alternative is not None:
         child, callback = alternative
-        if _path(child) == _path(round_):
+        if protocol is not None or _path(child) == _path(round_):
             raise ValueError("Expected a separate pickup agreement.")
         routes[_path(child)] = (child, callback)
 
@@ -170,6 +190,7 @@ async def listen(
                     active.round_id,
                     {
                         "nonce": secrets.token_hex(32),
+                        **({"protocol": protocol} if protocol else {}),
                         "agreement": _agreement(
                             active, supplier=identity.public_key in active.suppliers
                         ),

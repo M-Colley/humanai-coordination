@@ -4,6 +4,16 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Negotiate across devices with one signed invitation per agent
+
+Each household and shop can use a separate computer. The coordinator hosts two TLS listeners. A participant checks one signed invitation against an independently verified coordinator key. The household keeps its inventory, reminder, expenses, local proposal and encrypted receipt on its own device.
+
+```sh
+uv run --python 3.12 --locked --group twin python scripts/verify_private_network.py --interactive
+```
+
+The local exercise starts three households, two shops, a coordinator and its relay. You can approve or stop the third household’s order. The scripted rehearsal also tests receipt recovery after a relay restart. [Prepare independent agents and run the container test](docs/private-network.md) · [Inspect the signed exchange results](research/private-network.json)
+
 ## Negotiate without sending the coordinator an itemized request
 
 A household recognizes a cupboard and an appliance chime. Its Twin checks four owner-selected counts. Three households then negotiate a shared pickup. Each household keeps its quantity, price limit and proposed fee local. The coordinator sees the total and which fee rules pass. Those facts can still reveal individual quantities. A local preview shows the possible disclosure before the owner votes.

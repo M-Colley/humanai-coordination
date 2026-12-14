@@ -1,0 +1,48 @@
+{
+  "protocol": "private-network-v1",
+  "synthetic": true,
+  "phase": "reserved",
+  "single_account_loopback": true,
+  "tls_listeners": 2,
+  "concurrent_processes": 7,
+  "clients_without_exchange_paths": 5,
+  "verified_signed_invitations": 5,
+  "wrong_chime_blocked": true,
+  "declined_join_blocked": true,
+  "group_units": 72,
+  "quotes_in_invitation_order_pence": [
+    28,
+    27
+  ],
+  "selected_unit_pence": 27,
+  "other_supplier_declined": true,
+  "fee_rule": "weighted",
+  "unanimous_support": {
+    "benchmark": false,
+    "weighted": true,
+    "equal": true
+  },
+  "shares_pence": [
+    30,
+    24,
+    36
+  ],
+  "minimum_net_pence": [
+    24,
+    12,
+    5
+  ],
+  "verified_approvals_per_owner": 3,
+  "board_messages": 20,
+  "supplier_messages": 7,
+  "checked_private_markers_found": false,
+  "ledger_entries": 1,
+  "recovery": {
+    "relay_restarted": true,
+    "used_separate_endpoint_files": true,
+    "public_receipts_restored": 2,
+    "untrusted_certificate_rejected": true,
+    "identical_encrypted_case_contents": 3,
+    "unchanged_supplier_ledger": true
+  }
+}
