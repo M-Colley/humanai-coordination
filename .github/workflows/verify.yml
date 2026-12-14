@@ -28,6 +28,7 @@ jobs:
         run: uv run --locked --group twin pytest -q -rs
       - run: uv run --locked humanai-coordinate demo
       - run: uv run --locked python scripts/verify_agent_exchange.py
+      - run: uv run --locked python scripts/evaluate_welfare.py --check
       - run: uv run --locked python scripts/verify_live.py --check
       - run: uv run --locked --group twin python scripts/verify_live.py --check --twin
       - run: uv build

@@ -12,6 +12,8 @@ Use `uv run --locked humanai-practice` with Python and Tk. The window controls o
 | Approve | The three households save £1.44, £1.62 and £2.10 against their own reference prices. | One supplier reserves 72 units, retains 28 and estimates £4.32 margin. The other closes the inquiry. |
 | Withdraw before approval | The other two households request 48 units. The current price schedule exceeds one household's limit. | The suppliers close the revised inquiry. Inventory remains available. |
 
+[Compare the same orders at the suppliers' direct prices](welfare.md). The households save £2.88 in total before pickup costs. The supplier gives up £2.88 in gross margin and can recover that loss through lower handling costs.
+
 The reference prices, stock and costs are synthetic. The calculations assume a common product, pickup region and all-in price. A real study needs comparable prices for the same quantities and dates, actual pickup costs, waste, fulfillment rates and supplier outcomes.
 
 ## Run separate agents

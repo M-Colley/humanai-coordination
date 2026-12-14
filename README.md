@@ -39,6 +39,14 @@ The separate-process rehearsal launches independent buyer, coordinator and suppl
 uv run --locked python scripts/verify_agent_exchange.py --check
 ```
 
+## Check who benefits
+
+The owners' estimates imply a £5.16 saving. The same suppliers can fill the three separate orders at 29p per unit. That reduces the saving to £2.88 for all 72 units before pickup costs. The selected supplier breaks even on the discount if consolidating three orders into one saves £1.44 per avoided order. [Inspect the assumptions, outcomes and counterexamples](docs/welfare.md).
+
+```sh
+uv run --locked python scripts/evaluate_welfare.py --check
+```
+
 ## Set up a round
 
 Generate a separate identity for each role you control. Exchange each public key through an authenticated channel. Keep the private key file in the owner's local private storage. A command can sign only for a key assigned to its role.
