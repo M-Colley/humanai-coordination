@@ -4,6 +4,24 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Try a decision in the owner window
+
+Run `uv run --locked humanai-practice` from this checkout with Python 3.11 or newer and Tk. The example starts with four diapers left. Review the suggested 24 units, join two simulated households, and decide whether to approve the supplier's £6.00 offer or withdraw. The practice round runs on your computer, uses temporary keys and removes its files on exit.
+
+## Run live agents
+
+A household can estimate when supplies will run low from dated counts. The owner reviews the quantity and price limit before their agent joins. The coordinator contacts the suppliers, returns an offer to each household, and waits for every owner to approve it. A withdrawal during review triggers a new quote for the remaining buyers. The live service waits for all invited suppliers to answer. An infeasible outcome ends the round. Each buyer can verify the supplier's receipt. The supplier sees demand and booked stock in separate totals.
+
+[Encrypted Twin workflow](docs/twin.md) · [Live setup and trust model](docs/live.md) · [Owner console](docs/console.md) · [Household forecast](docs/household.md) · [Supplier planning](docs/planning.md)
+
+Run the entire network rehearsal on one computer with temporary credentials and invented counts. Each agent runs in a separate process. The script checks competing offers, restarts the coordinator and verifies the supplier's stock and each buyer's receipt.
+
+```sh
+uv sync --locked
+uv run --locked python scripts/verify_live.py
+uv run --locked --group twin python scripts/verify_live.py --twin
+```
+
 ## Run a synthetic round
 
 Use Python 3.11 or newer with [uv](https://docs.astral.sh/uv/).
@@ -65,6 +83,8 @@ Each supplier prepares their own private supply policy. Prices are integers in m
 
 ## Exchange messages and review terms
 
+Starting in 0.2, the file-based `quote` command requires `--ledger`. Supply the same inventory path to `quote` and `reserve` so existing bookings count against stock in both steps.
+
 The examples use role-specific round files and names for messages that each role creates or receives. Run each command with that role's key and the files it received. Use a fresh output path for each message.
 
 1. Each buyer sends one signed need to the coordinator over a private channel. The reference price is the buyer's own estimate of what they would pay individually. The price cap must be below that reference.
@@ -77,7 +97,7 @@ The examples use role-specific round files and names for messages that each role
 
    ```sh
    uv run humanai-coordinate request --round coordinator-round.json --key coordinator.key --needs buyer-a-need.json buyer-b-need.json --output request.json
-   uv run humanai-coordinate quote --round supplier-a-round.json --key supplier-a.key --request request.json --supply supplier-a-supply.json --output supplier-a-quote.json
+   uv run humanai-coordinate quote --round supplier-a-round.json --key supplier-a.key --request request.json --supply supplier-a-supply.json --ledger supplier-a-inventory.sqlite --output supplier-a-quote.json
    ```
 
 3. The coordinator compares the submitted quotes and selects the lowest complete quote that fits every participating buyer's cap. The output directory contains one proposal per buyer, named by the recipient's public key. Send each buyer their own file privately. Rename the received proposal to `buyer-a-proposal.json` for the next example.
