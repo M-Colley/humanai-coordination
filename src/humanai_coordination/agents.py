@@ -340,7 +340,41 @@ class Coordinator:
         state["notified"] = sorted(completed)
         self._journal.save(version, state)
 
+    async def _collection(self, sender, action):
+        """Relay a supplier's aggregate handoff only to a member of this booking."""
+        from . import handoff
+
+        _shape(action, "pickup_receipt", "need_id")
+        _, state = self._journal.load()
+        if (
+            self.round.pickup is None
+            or state["phase"] != "reserved"
+            or sender not in self.round.buyers
+            or sender not in state["approvals"]
+            or sender in state["withdrawals"]
+            or message_id(state["needs"][sender]) != action["need_id"]
+            or message_id(state["receipt"]) != action["pickup_receipt"]
+        ):
+            raise ValueError("This household has no matching pickup reservation.")
+        receipt = state["receipt"]
+        supplier = receipt["sender"]
+        reply = await exchange(
+            self.round,
+            self.identity,
+            supplier,
+            self.routes[supplier],
+            {"pickup_receipt": action["pickup_receipt"]},
+        )
+        result = _shape(reply["payload"]["result"], "handoff")
+        if result["handoff"] is not None:
+            handoff.verify(
+                self.round, state["reservation"]["reservation"], receipt, result["handoff"]
+            )
+        return result
+
     async def handle(self, sender, action):
+        if "pickup_receipt" in action:
+            return await self._collection(sender, action)
         # Accept and durably record the decision before yielding to any network task.
         version, state = self._journal.load()
         if self._accept(state, sender, action):

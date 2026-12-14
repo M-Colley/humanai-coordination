@@ -305,3 +305,99 @@ def test_changed_pickup_requires_a_choice_before_dropping_history(root, tmp_path
         assert ui.owner.round != owner.round
         assert "outcome_ids" not in ui.owner.forecast_options
         assert ui.need is None
+
+
+def test_owner_reopens_a_saved_need_and_reviews_group_handoff(root, tmp_path, monkeypatch):
+    import json
+    from tkinter import simpledialog
+
+    Vault = pytest.importorskip("aitwin.vault").Vault
+    from test_outcomes import PASSWORD, START, booking
+
+    from humanai_coordination import buyer, console, handoff
+    from humanai_coordination.messages import Identity
+
+    owner = Identity.generate()
+    supplier = Identity.generate()
+    role, need, proof = booking(tmp_path, owner=owner, supplier=supplier)
+    result = proof["payload"]["result"]
+    signed = handoff.issue(
+        role, supplier, result["reservation"], result["receipt"], collected=47, now=START
+    )
+    path = tmp_path / "owner.vault"
+    with Vault.create(path, PASSWORD):
+        pass
+    key = tmp_path / "buyer.key"
+    owner.save(key)
+    args = ["--vault", str(path), "--key", str(key)]
+    route = {"host": "127.0.0.1", "port": 65535, "certificate": "unused.pem"}
+    for name, data in (
+        ("round", role.to_dict()),
+        ("need", need),
+        ("route", route),
+        ("handoff", signed),
+    ):
+        target = tmp_path / f"{name}.json"
+        target.write_text(json.dumps(data), encoding="utf-8")
+        args.extend(["--" + name, str(target)])
+
+    def status(self, current, action, confirm):
+        assert action == "status" and self.round == role and current == need
+        return buyer.inspect_update(role, need, proof), proof
+
+    ui_class = console.OwnerConsole
+    opened = []
+
+    def collect(*args, **kwargs):
+        opened.append(ui_class(*args, **kwargs))
+
+    monkeypatch.setattr(_Owner, "contact_with_proof", status)
+    monkeypatch.setattr(console, "OwnerConsole", collect)
+    monkeypatch.setattr(simpledialog, "askstring", lambda *a, **kw: PASSWORD)
+    monkeypatch.setattr("tkinter.Tk", lambda: root)
+    handoff_path = tmp_path / "handoff.json"
+
+    def operate():
+        ui = opened[0]
+        assert ui.buttons["outcome"].instate(["disabled"])
+        assert ui.buttons["join"].instate(["disabled"])
+        handoff_path.write_text(json.dumps({**signed, "signature": "0" * 128}), encoding="utf-8")
+        click(ui, "status")
+        assert "handoff" in ui.status.get().lower()
+        assert ui.buttons["outcome"].instate(["disabled"])
+        handoff_path.write_text(json.dumps(signed), encoding="utf-8")
+        click(ui, "status")
+        assert "47 collected" in ui.headline.get() and "25 released" in ui.headline.get()
+        click(ui, "outcome")
+        dialog = ui.outcome_dialog
+        assert "47 collected" in dialog.notice.cget("text")
+        assert "group" in dialog.notice.cget("text").lower()
+        assert dialog.entries["received"].get() == ""
+        for field, value in (
+            ("received", "12"),
+            ("paid_minor", "312"),
+            ("extra_minor", "20"),
+            ("on_hand", "16"),
+        ):
+            change(dialog, field, value)
+        dialog.review_button.invoke()
+        assert "Received 12 of 24" in dialog.status.cget("text")
+        handoff_path.write_text(json.dumps({**signed, "signature": "0" * 128}), encoding="utf-8")
+        dialog.save_button.invoke()
+        settle(ui, dialog)
+        assert dialog.save_button.instate(["disabled"])
+        assert "handoff" in dialog.status.cget("text").lower()
+        with Vault.open(path, PASSWORD) as vault:
+            assert vault.records() == []
+        handoff_path.write_text(json.dumps(signed), encoding="utf-8")
+        dialog.review_button.invoke()
+        dialog.save_button.invoke()
+        settle(ui, dialog)
+        assert "Saved for recall" in dialog.status.cget("text")
+        dialog.close_button.invoke()
+
+    monkeypatch.setattr(root, "mainloop", operate)
+    assert console.main(args) == 0
+    with Vault.open(path, PASSWORD) as vault:
+        report = outcomes.read(vault.records()[0])
+        assert report["handoff"] == signed["payload"] and report["received"] == 12

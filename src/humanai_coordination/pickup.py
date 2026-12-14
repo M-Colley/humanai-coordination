@@ -22,19 +22,19 @@ class PickupFloor:
     outside_surplus_minor: int
     handling_minor: int
     minimum_gain_minor: int = 1
+    shortfall_units: int = 0
 
     def __post_init__(self):
         _check_integer(self.outside_surplus_minor, "outside surplus", 0)
         _check_integer(self.handling_minor, "handling cost", 0)
         _check_integer(self.minimum_gain_minor, "minimum gain", 1)
+        _check_integer(self.shortfall_units, "shortfall units", 0, 10_000)
 
     @classmethod
     def from_dict(cls, data):
         required = {"outside_surplus_minor", "handling_minor"}
-        if not isinstance(data, dict) or set(data) not in (
-            required,
-            required | {"minimum_gain_minor"},
-        ):
+        supported = required | {"minimum_gain_minor", "shortfall_units"}
+        if not isinstance(data, dict) or not required <= data.keys() <= supported:
             raise ValueError("Unexpected pickup floor configuration fields.")
         return cls(**data)
 
@@ -61,8 +61,9 @@ def supplier_minimum(
     handoffs: int,
     handling: int,
     minimum_gain: int = 1,
+    shortfall_units: int = 0,
 ) -> int:
-    """Return the lowest unit price that clears the margin and net gain constraints."""
+    """Cover all fixed costs and the minimum margin using the expected paid units."""
     _check_integer(quantity, "quantity", 1, 10_000)
     _check_integer(unit_cost, "unit cost", 0)
     _check_integer(minimum_margin, "minimum margin", 1)
@@ -70,6 +71,10 @@ def supplier_minimum(
     _check_integer(handoffs, "handoffs", 1)
     _check_integer(handling, "handling cost", 0)
     _check_integer(minimum_gain, "minimum gain", 1)
+    _check_integer(shortfall_units, "shortfall units", 0, 10_000)
+    paid_units = quantity - shortfall_units
+    if paid_units <= 0:
+        raise PickupPriceUnavailable("The planned shortfall leaves no paid units.")
     required_margin = outside_surplus + handoffs * handling + minimum_gain
-    per_unit_margin = (required_margin + quantity - 1) // quantity
+    per_unit_margin = (required_margin + paid_units - 1) // paid_units
     return unit_cost + max(minimum_margin, per_unit_margin)

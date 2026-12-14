@@ -1,6 +1,6 @@
 # Learn from a pickup after the reservation
 
-A supplier signs a reservation. The household later reports how many units arrived, what they paid, what the trip cost and how much stock remains. A new offer can draw on both observations. The supplier signature covers the reservation. The household supplies the account of collection and payment.
+A supplier signs a reservation. The household later reports how many units arrived, what they paid, what the trip cost and how much stock remains. A new offer can draw on both observations. The supplier signs the reservation and can also sign a [final group count](oscar.md#verify-the-group-count-as-a-household). The household supplies its own account of collection and payment.
 
 ## Try one decision
 

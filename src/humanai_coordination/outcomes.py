@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from time import time
 
 from . import buyer, household, market
+from .handoff import verify as verify_handoff
 from .messages import _canonical, message_id
 
 _FEATURE = "pickup_outcome_v1"
@@ -27,6 +28,7 @@ def preview(
     extra_minor,
     on_hand,
     other_restocked=0,
+    handoff=None,
     now=None,
 ):
     """Verify the reservation and calculate a private comparison for units actually received."""
@@ -83,6 +85,18 @@ def preview(
         "other_restocked": other_restocked,
         "restocked": count.restocked,
     }
+    if handoff is not None:
+        result = proof["payload"]["result"]
+        group = verify_handoff(
+            round_, result["reservation"], result["receipt"], handoff, now=cutoff.timestamp()
+        )
+        if stamp < datetime.fromtimestamp(group["recorded_at"], UTC):
+            raise ValueError("The household count precedes the supplier's handoff.")
+        if received > group["collected"]:
+            raise ValueError(
+                "The household received more than the supplier recorded for the group."
+            )
+        report["handoff"] = group
     report["preview_id"] = _digest(b"humanai-pickup-review-v1", report)
     return report
 
@@ -107,10 +121,20 @@ def read(record, *, now=None):
         raise ValueError("Select an owner outcome note with recall permission.")
     try:
         data = record["features"][_FEATURE]
-        market._shape(data, "round", "need", "proof", "actual", "preview_id")
+        optional = ("handoff",) if "handoff" in data else ()
+        market._shape(data, "round", "need", "proof", "actual", "preview_id", *optional)
+        if optional and data["handoff"] is None:
+            raise ValueError("The stored supplier handoff is missing.")
         market._shape(data["actual"], *_FIELDS)
         round_ = market.Round.from_dict(data["round"])
-        report = preview(round_, data["need"], data["proof"], now=now, **data["actual"])
+        report = preview(
+            round_,
+            data["need"],
+            data["proof"],
+            handoff=data.get("handoff"),
+            now=now,
+            **data["actual"],
+        )
     except (KeyError, TypeError) as exc:
         raise ValueError("Choose an intact pickup outcome.") from exc
     if (
@@ -123,11 +147,11 @@ def read(record, *, now=None):
     return report
 
 
-def save(vault, round_, need, proof, *, confirm, **fields):
+def save(vault, round_, need, proof, *, confirm, handoff=None, **fields):
     """Append the reviewed outcome once, retaining the evidence inside the encrypted note."""
     from aitwin.capture import observation
 
-    report = preview(round_, need, proof, **fields)
+    report = preview(round_, need, proof, handoff=handoff, **fields)
     if confirm != report["preview_id"]:
         raise ValueError("Confirm the exact outcome preview before saving.")
     note = observation(
@@ -140,6 +164,7 @@ def save(vault, round_, need, proof, *, confirm, **fields):
                 "round": round_.to_dict(),
                 "need": need,
                 "proof": proof,
+                **({"handoff": handoff} if handoff is not None else {}),
                 "actual": {key: report[key] for key in _FIELDS},
                 "preview_id": confirm,
             }
