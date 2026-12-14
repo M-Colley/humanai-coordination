@@ -67,10 +67,14 @@ class RelayExchange:
         def prepare():
             nonlocal saved
             if saved is None:
-                row = verify_message(
-                    message() if callable(message) else message,
-                    expected_sender=self.owner.public_key,
-                )
+                # Prepare and retain the private approval only after authenticating
+                # the peer. A separate revision check guards each network send.
+                if callable(message):
+                    with send_guard():
+                        raw = message()
+                else:
+                    raw = message
+                row = verify_message(raw, expected_sender=self.owner.public_key)
                 if row["kind"] not in (SHOP if self.store else HOUSEHOLD):
                     raise ValueError("That message must stay private.")
                 recipient = (

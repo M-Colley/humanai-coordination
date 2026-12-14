@@ -95,7 +95,7 @@ def test_lost_ack_rechecks_permission_and_never_signs_a_second_decision(d, monke
     @contextmanager
     def guard():
         guards.append(True)
-        if withdraw and len(guards) > 1:
+        if withdraw and actions:
             raise ValueError("Withdrawn before retry.")
         yield
 
@@ -120,9 +120,42 @@ def test_lost_ack_rechecks_permission_and_never_signs_a_second_decision(d, monke
             box.send(decision, send_guard=guard)
 
     serve(d, run)
-    assert len(prepared) == 1 and len(guards) == 2
+    assert len(prepared) == 1 and len(guards) == 3
     assert actions == [{"stored": message_id(d.approvals[0])}] * (1 if withdraw else 2)
     assert len(list(d.board.iterdir())) == 1
+
+
+def test_guard_excludes_transport_signing_and_detects_withdrawal_during_it(d, monkeypatch):
+    original = d.a.sign
+    locked = False
+    withdrawn = False
+
+    @contextmanager
+    def guard():
+        nonlocal locked
+        if withdrawn:
+            raise ValueError("Revoked while signing.")
+        locked = True
+        try:
+            yield
+        finally:
+            locked = False
+
+    def sign(kind, *args, **kwargs):
+        nonlocal withdrawn
+        if kind == "deliver":
+            assert not locked
+            withdrawn = True
+        return original(kind, *args, **kwargs)
+
+    monkeypatch.setattr(d.a, "sign", sign)
+
+    def run(box, store):
+        with pytest.raises(ValueError, match="Revoked while signing"):
+            box.send(lambda: d.approvals[0], send_guard=guard)
+
+    serve(d, run)
+    assert withdrawn and not list(d.board.iterdir())
 
 
 def test_reject_private_fields_before_network_publication(d, monkeypatch):

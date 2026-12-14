@@ -136,16 +136,17 @@ async def exchange(round_, owner, peer, endpoint, body, *, send_guard=nullcontex
         _key(hello["nonce"])
         if hello["agreement"] != _agreement(round_, supplier=peer in round_.suppliers):
             raise ValueError("The peer has different round terms or supplier keys.")
-        # A private decision can be prepared lazily, after authentication and
-        # a final revision check. Release the guard before waiting for a reply.
+        signed = owner.sign(
+            "deliver",
+            round_.round_id,
+            {"hello": message_id(greeting), "action": body() if callable(body) else body},
+            peer,
+        )
+        # Preparing a signature may itself trigger a consent change. Recheck
+        # after signing. Hold the revision only across publication of one frame.
+        frame = _canonical(signed)
         with send_guard():
-            signed = owner.sign(
-                "deliver",
-                round_.round_id,
-                {"hello": message_id(greeting), "action": body() if callable(body) else body},
-                peer,
-            )
-            await ws.send(_canonical(signed))
+            await ws.send(frame)
         reply = decode_message(await ws.recv())
         payload = _read(round_, reply, "update", (peer,), owner.public_key)
         _shape(payload, "delivery", "result")
