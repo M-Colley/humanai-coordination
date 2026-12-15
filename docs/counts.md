@@ -80,6 +80,12 @@ Choose a new proof path for each snapshot. The last command works offline. It ve
 
 A household can stop before submitting. The check stays incomplete if any participant stops. The application rechecks the vault revision after the network challenge and guards transmission of the signed message. Withdrawal of recall permission blocks a future release. A message already sent may have reached the coordinator even if its reply was lost. Refresh with the original files before retrying. The service accepts one enrollment and one fixed contribution per booked household. Corrections require separate review. Updating a local note cannot revise a submitted count.
 
+## Review pending and disputed reports
+
+Submitting a count in the terminal or window records a signed local hold before transmission. Saving a review replaces the observation and removes linked reminders and comparisons. Refresh the coordinator status after all households submit. A matching answer can clear the hold. An interrupted or disputed check keeps the observation out of inventory and price forecasts. If the count was sent through an older client, choose **Review earlier result** in the window or run `check-group` with the original files and `--action link`. The agent refreshes the signed status and asks before storing it. The link action cannot submit a count. An old signed proof viewed through `verify-group` remains historical and leaves the vault unchanged.
+
+[Review the observation offline](private-collection.md#resolve-a-hold-offline) using `humanai-private review --vault owner.vault --key buyer.key --id NOTE_ID`. The direct coordinator's authenticated answer can report a discrepancy without disclosing the sum to households. An owner can confirm or correct their own values after checking the physical distribution. The original signed result persists. A corrected count cannot be sent again.
+
 ## What each participant can infer
 
 The coordinator already knows who approved the booking, their price limits and reserved quantities. It links each participant to their temporary key and masked contribution in its private journal. It can compute the combined household count on both agreement and disagreement. Each household receives a list of temporary public keys after full enrollment. The response includes participation counts, that owner's submission ID and the comparison status. The supplier receives no household submissions.

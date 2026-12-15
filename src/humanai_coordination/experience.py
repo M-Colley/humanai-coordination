@@ -23,7 +23,7 @@ def selected(vault, round_, owner, identifiers, cutoff, day):
             note = vault.get(identifier)
         except KeyError:
             raise ValueError("A selected pickup outcome is unavailable.") from None
-        item = outcomes.read(note, now=cutoff.timestamp())
+        item = outcomes.for_forecast(note, now=cutoff.timestamp())
         if (
             item["buyer"] != owner
             or item["sku"] != round_.sku

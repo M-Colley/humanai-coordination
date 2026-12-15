@@ -311,6 +311,20 @@ def run(args):
     if args.command == "init":
         return initialize(args)
     config = _json(Path("station.json"))
+    if args.command == "review":
+        _require(config["role"] in BUYERS, "Review a household outcome at its own station.")
+        return private_cli.main(
+            [
+                "review",
+                *COMMON,
+                "--vault",
+                "inventory.vault",
+                "--id",
+                args.id,
+                *(["--correct"] if args.correct else []),
+                *(["--password-stdin"] if args.password_stdin else []),
+            ]
+        )
     if args.command in ("run", "preview"):
         _require(args.outcome is None or args.outcome.strip(), "Choose a local outcome ID.")
         _require(args.target_days is None or args.outcome, "Choose --outcome with --target-days.")
@@ -356,7 +370,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     remote_only = ("inspect", "collect", "recover-handoff", "record", "reconcile", "preview")
-    for command in ("init", "invite", "relay", "run", "recover", "relay-handoff", *remote_only):
+    for command in (
+        "init",
+        "invite",
+        "relay",
+        "run",
+        "recover",
+        "relay-handoff",
+        "review",
+        *remote_only,
+    ):
         sub = commands.add_parser(command)
         sub.add_argument("home", type=Path, help="Private station directory")
         if command == "init":
@@ -385,7 +408,13 @@ def main():
                 help="Final group count. Zero releases the full reservation.",
             )
             sub.add_argument("--confirm-receipt", required=True, help="Exact receipt ID from run")
-        if command == "reconcile":
+        if command == "review":
+            sub.add_argument(
+                "--correct",
+                action="store_true",
+                help="Review replacement values after a physical check",
+            )
+        if command in ("reconcile", "review"):
             sub.add_argument("--id", required=True, help="Local pickup ID returned by record")
         if command in ("run", "preview"):
             sub.add_argument(
@@ -396,7 +425,7 @@ def main():
             sub.add_argument(
                 "--target-days", type=int, help="Requested days of stock with --outcome"
             )
-        if command in ("init", "run", "recover", "preview", "record", "reconcile"):
+        if command in ("init", "run", "recover", "preview", "record", "reconcile", "review"):
             sub.add_argument(
                 "--password-stdin", action="store_true", help="Use a private test pipe"
             )

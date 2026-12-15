@@ -1,6 +1,6 @@
 [
   {
-    "protocol": "synthetic-stations-v2",
+    "protocol": "synthetic-stations-v3",
     "single_account_loopback": true,
     "separate_public_keys": 6,
     "household_passwords": 3,
@@ -35,6 +35,7 @@
         18,
         24
       ],
+      "reported_total": 66,
       "reported_net_pence": [
         42,
         30,
@@ -47,6 +48,7 @@
       "offline_previews": 4,
       "shorter_horizon_abstention": true,
       "original_cases_preserved": true,
+      "original_exchange_preserved": true,
       "reused_outcomes": 3,
       "target_days_from_initial_count": 15,
       "units": [
@@ -64,7 +66,7 @@
     }
   },
   {
-    "protocol": "synthetic-stations-v2",
+    "protocol": "synthetic-stations-v3",
     "single_account_loopback": true,
     "separate_public_keys": 6,
     "household_passwords": 3,
@@ -99,6 +101,7 @@
         18,
         22
       ],
+      "reported_total": 64,
       "reported_net_pence": [
         42,
         24,
@@ -106,6 +109,54 @@
       ],
       "reconciliation": "discrepancy",
       "identical_transcripts": 3
+    },
+    "followup": {
+      "local_review": {
+        "offline": true,
+        "held_previews_blocked": 3,
+        "stock_and_history_blocked_separately": true,
+        "cancelled_review_unchanged": true,
+        "enrollment_still_blocked_after_cancellation": true,
+        "decisions": [
+          "confirmed",
+          "confirmed",
+          "corrected"
+        ],
+        "locally_checked_units": [
+          24,
+          18,
+          24
+        ],
+        "locally_checked_net_pence": [
+          42,
+          24,
+          3
+        ],
+        "corrected_C_paid_pence": 648,
+        "corrected_C_expenses_pence": 69,
+        "corrected_C_inventory_change": 2,
+        "original_reconciliation": "discrepancy",
+        "original_reported_total": 64,
+        "corrected_count_resend_blocked": true
+      },
+      "offline_previews": 4,
+      "shorter_horizon_abstention": true,
+      "original_cases_preserved": true,
+      "original_exchange_preserved": true,
+      "reused_outcomes": 3,
+      "target_days_from_initial_count": 15,
+      "units": [
+        24,
+        18,
+        36
+      ],
+      "limit_pence": [
+        28,
+        28,
+        27
+      ],
+      "unit_pence": 26,
+      "supplier": "new synthetic shop"
     }
   }
 ]

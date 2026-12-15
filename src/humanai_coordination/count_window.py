@@ -38,7 +38,7 @@ _STATES = {
     "ready": "Everyone has enrolled. Review your count before deciding whether to share it.",
     "waiting_counts": "The coordinator confirmed your count. Waiting for the remaining households.",
     "matched": "The totals match. Each household still reports its own share.",
-    "discrepancy": "The totals differ. Review the pickup with the coordinator. Counts are final.",
+    "discrepancy": "The totals differ. Check the delivery. Use humanai-private review for your local record.",
 }
 
 
@@ -117,6 +117,8 @@ class _Worker:
             self.events.put(("summary", asyncio.run(self._request(action))))
         except asyncio.CancelledError:
             return
+        except count_client.EarlierSubmission:
+            self.events.put(("earlier", None))
         except Exception as exc:
             reason = (
                 str(exc)
@@ -158,7 +160,7 @@ class CountWindow:
 
         self.root = root
         self.action = "open"
-        self.reviewing = self.failed = self.enrolled = False
+        self.reviewing = self.failed = self.enrolled = self.earlier = False
         self.summary = self.timer = None
         practice = getattr(args, "practice", False)
         self.heading = "Synthetic pickup practice" if practice else "Check the group pickup total"
@@ -319,7 +321,14 @@ class CountWindow:
 
     def _controls(self):
         ready = self.enrolled and self.summary is not None and self.summary["status"] == "ready"
-        enabled = {"enroll": not self.enrolled, "status": self.enrolled, "submit": ready}
+        self.buttons["submit"].configure(
+            text="Review earlier result" if self.earlier else "Review count"
+        )
+        enabled = {
+            "enroll": not self.enrolled,
+            "status": self.enrolled,
+            "submit": ready or self.earlier,
+        }
         for name, allowed in enabled.items():
             button = self.buttons[name]
             if self.reviewing:
@@ -346,7 +355,7 @@ class CountWindow:
             else "Checking the signed group status."
         )
         self._controls()
-        self.worker.request(action)
+        self.worker.request("link" if action == "submit" and self.earlier else action)
         self.timer = self.root.after(30, self._poll)
 
     def _answer(self, accepted):
@@ -370,12 +379,14 @@ class CountWindow:
         if event == "review":
             self.reviewing = True
             enrolling = self.action == "enroll"
-            self.title.configure(
-                text="Review enrollment" if enrolling else "Review your contribution"
-            )
-            self.buttons["accept"].configure(
-                text="Enroll" if enrolling else "Submit masked count"
-            )
+            if enrolling:
+                title, accept = "Review enrollment", "Enroll"
+            elif self.earlier:
+                title, accept = "Review earlier result", "Save local status"
+            else:
+                title, accept = "Review your contribution", "Submit masked count"
+            self.title.configure(text=title)
+            self.buttons["accept"].configure(text=accept)
             self.status.configure(text="Read the details before you decide. Escape cancels.")
             self._text(data)
             self._controls()
@@ -389,12 +400,22 @@ class CountWindow:
         elif event == "failed":
             self.failed = True
             data = f"Could not open this outcome. {data}"
+        elif event == "earlier":
+            self.earlier = self.enrolled = True
+            self.summary = None
+            self.progress.configure(text="")
+            data = (
+                "You submitted this count before local reviews were available. "
+                "Choose Review earlier result to save its status in your vault."
+            )
         elif event == "error":
             data, self.enrolled = data
             if not data.startswith("Cancelled"):
+                self.earlier = False
                 self.summary = None
                 self.progress.configure(text="")
         else:
+            self.earlier = False
             self.summary = data
             self.enrolled = True
             self.progress.configure(

@@ -61,11 +61,36 @@ python -m humanai_coordination.private_cli reconcile --invite invite.json --coor
 ```
 
 1. `ENROLL` publishes participation, the signed statement ID and a fresh public key. Each agent checks all pinned households.
-2. `SHARE` publishes one signed masked count bound to the roster. The client uses pairwise X25519 masks that cancel in the sum. Everyone with board access can learn that sum even if it differs from the supplier's statement. Keep the private session file and its `.sent` companion on this device for exact retries. A count already sent cannot be withdrawn.
-3. Compare the returned `transcript_id` values over an independently authenticated channel. A match means the devices checked identical signed messages. The `collected` field always gives the supplier's count. The `status` field says whether the sum agrees. A discrepancy can flag an error without locating it. Stop and check the distribution together if digests differ, an agent times out or the totals disagree.
+2. `SHARE` first saves a signed local hold on the selected note and then publishes one masked count bound to the roster. A change to the note removes linked reminders and learned comparisons. Exact retries preserve the note and its links. The client uses pairwise X25519 masks that cancel in the sum. Everyone with board access can learn that sum even if it differs from the supplier's statement. Keep the private session file and its `.sent` companion on this device for exact retries. A count already sent cannot be withdrawn.
+3. Compare the returned `transcript_id` values over an independently authenticated channel. A match means the devices checked identical signed messages. The `collected` field always gives the supplier's count. The `reported_total` field gives the sum of signed household contributions. The `status` field says whether the sum agrees. A discrepancy can flag an error without locating it. Stop and check the distribution together if digests differ, an agent times out or the totals disagree.
 
 The relay can withhold messages. Skipping an owner prevents completion. A matched total assumes honest reports. Offsetting errors can cancel. Collusion, public votes, small groups and known purchases can expose individual quantities. The supplier statement authenticates a claim about the group. Payment, delivery and each household's count require independent evidence.
 
+## Resolve a hold offline
+
+An incomplete comparison leaves the outcome pending even if the relay loses the reply. Retry with the original invitation and session for the same contribution. A verified match normally clears the hold. A discrepancy keeps it. A held outcome remains readable to the owner. Both the inventory calculation and the cost comparison reject it. The desktop stock picker omits it. Other eligible observations remain available.
+
+Disconnect the relay. Check the actual distribution, receipt and remaining stock with the people involved. On each affected device run the following command. Use the original household key and the outcome ID printed by `record`. This command reads local files only.
+
+```sh
+python -m humanai_coordination.private_cli review --key identity.key --vault owner.vault --id "$OUTCOME_ID"
+```
+
+| Decision | Effect on the selected note |
+| --- | --- |
+| `VIEW` | Inspect the current report and leave the hold active. |
+| `KEEP` | Independently confirm the original values after checking the delivery. |
+| `CORRECT` | Enter the observation time, units received, item payment, additional expenses, remaining stock and other restocks again. Inspect both versions. |
+| `CONFIRM` | Sign the reviewed local values and let the agent use this note again when selected. Any other answer to the final prompt cancels. |
+
+Use `--correct` to reopen a previously compared note after another physical check. Saving a change replaces the household observation at the same ID. Twin invalidates linked reminders and comparisons. The signed local review keeps the original reported quantity, the earlier observation digest, the supplier statement ID and the group verdict. The owner can verify the current household report. The note does not archive all superseded costs. The new values stay local. A corrected record cannot contribute another masked count. The original supplier ledger and household board remain unchanged.
+
+The [disputed exercise](../research/stations.json) has reports of 24, 18 and 22. The signed group total is 66. A and B check and confirm. An independent fixture gives C 24 items, payment of 648p and expenses of 69p. C increases stock on hand by two. C's result changes from a 3p loss to a 3p saving against a 30p individual price. The original sum of 64 and the discrepancy remain in the local review. A later order requires a new invitation and fresh human decisions. The software cannot determine whose original report was wrong.
+
 ## Choose what to remember
 
-Review the saved evidence offline with `python -m humanai_coordination.outcome_cli show --vault owner.vault --id "$OUTCOME_ID"`. For a later order, [choose the stock notes and outcome IDs](private.md#prepare-separate-roles) in a new private policy. Use the same household key to reuse that history. This links participation across rounds. Use a new invitation, round and decision directory. Distinct stock observations need different count dates. Select only verified experiences. Reconciliation is voluntary and leaves the saved notes unchanged. The agent cannot infer that a disputed outcome should be excluded. Omit it from `outcome_ids` or withdraw recall permission. Other participants retain any signed messages they received.
+Review the saved evidence offline with `python -m humanai_coordination.outcome_cli show --vault owner.vault --id "$OUTCOME_ID"`. For a later order, [choose the stock notes and outcome IDs](private.md#prepare-separate-roles) in a new private policy. Use the same household key to reuse that history. This links participation across rounds. Use a new invitation, round and decision directory. Distinct stock observations need different count dates. Select only verified experiences. Reconciliation is voluntary. An outcome without a submitted comparison remains available under its prior permissions. To exclude it from an agent's decision, omit it from both `ids` and `outcome_ids` or withdraw recall permission. A hold affects Coordination forecasts. A person can still view the note through Twin recall while recall is permitted. Other participants retain signed messages they received.
+
+### Existing installations
+
+Coordination 0.13 adds a signed review alongside the original evidence and references it from that evidence. Version 0.12 rejects reviewed notes. Upgrade every participant who needs to read them. Existing untouched notes still work. For a private count sent with an older client, repeat `reconcile` with the same note and session files to record the result locally. For the [direct coordinator protocol](counts.md), use the original session and `--action link` to authorize linking an already submitted count without submitting again. Its signed discrepancy can omit the sum. A fresh vault restored from an earlier backup may lack later holds. Recheck outcomes before using a restored copy.

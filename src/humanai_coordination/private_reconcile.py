@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
-from . import count_client, count_mask, market, private_channels
+from . import collection_review, count_client, count_mask, market, private_channels
 from .cli import _message, _write_message
 from .messages import _canonical, message_id
 
@@ -43,7 +43,10 @@ def _result(source, enrollments, reports, roster):
         if payload["mask_key"] != key["payload"]["mask_key"] or payload["roster_id"] != roster:
             raise ValueError("A count does not match the enrolled key and roster.")
         values.append(payload["value"])
-    matched = count_mask.matches(values, source.collected)
+    total = count_mask.reported_total(values)
+    if total > source.group_reserved:
+        raise ValueError("The reported total exceeds the group reservation. Review the count.")
+    matched = total == source.collected
     if matched and not source.bounds()["compatible_with_total"]:
         raise ValueError("The match is incompatible with this household's receipt.")
     # The common digest lets participants compare exactly what each device verified.
@@ -53,6 +56,7 @@ def _result(source, enrollments, reports, roster):
     return dict(
         status="matched" if matched else "discrepancy",
         members=len(values),
+        reported_total=total,
         collected=source.collected,
         handoff_id=source.handoff_id,
         roster_id=roster,
@@ -124,7 +128,11 @@ def check(vault, uid, owner, board, session, *, confirm):
             "household can learn the sum, even when it disagrees with the supplier's "
             f"{source.collected}. Known purchases and small groups can disclose individual "
             f"amounts. {source.bounds_text()} Assume honest participants. "
-            f"A sent count cannot be withdrawn or changed.\nRoster ID\n{roster}"
+            "A sent count cannot be withdrawn or changed. Before sending, the agent stores "
+            "a local review in the encrypted note. Updating the note removes linked reminders "
+            "and comparisons. A pending or disputed count blocks use of this outcome in "
+            "forecasts until you check the delivery and confirm or correct your own report."
+            f"\nRoster ID\n{roster}"
         )
     if confirm("SHARE", summary) is not True:
         raise ValueError("Cancelled before sharing the masked count.")
@@ -138,8 +146,24 @@ def check(vault, uid, owner, board, session, *, confirm):
         )
         if not os.path.lexists(lock):
             _write_message(lock, commitment)
-    # The transport checks the durable commitment on each send, including retries.
+        elif lock.is_symlink() or _message(lock) != commitment:
+            raise ValueError("The private count session changed.")
+    # If sending or receiving fails, the owner can retry this exact report
+    # or review the pending observation offline. A timeout is ambiguous.
+    submission = dict(roster_id=roster, submission_id=message_id(row))
+    revision = collection_review.begin(vault, uid, owner, revision, **submission)
     board.send(row, send_guard=lambda: authorized(commitment))
     reports = _rows(board, source, row)
     with authorized(commitment):
-        return _result(source, entries, reports, roster)
+        result = _result(source, entries, reports, roster)
+    revision = collection_review.finish(
+        vault,
+        uid,
+        owner,
+        revision,
+        **submission,
+        transcript_id=result["transcript_id"],
+        reported_total=result["reported_total"],
+    )
+    with authorized(commitment):
+        return result

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from humanai_coordination import count_client, outcome_cli, outcomes
+from humanai_coordination import collection_review, count_client, outcome_cli, outcomes
 from humanai_coordination.count_server import respond
 from humanai_coordination.messages import Identity, message_id
 from humanai_coordination.transport import certificate, listen
@@ -160,6 +160,11 @@ def test_lost_response_never_changes_a_masked_submission(household, monkeypatch,
     monkeypatch.setattr(count_client, "exchange", interrupted)
     with pytest.raises(ConnectionError):
         _run(args, "submit")
+    with Vault.open(Path(args[-1]).with_name("vault"), PASSWORD) as reopened:
+        held = reopened.get(args[1])
+        assert collection_review.status(held, outcomes.read(held))["status"] == "pending"
+        with pytest.raises(ValueError, match="held for review"):
+            outcomes.for_forecast(held)
     report, reply = _run(args, "submit")
     assert report["status"] == "waiting_counts"
     assert report["submission_id"] == message_id(requests[0])
@@ -259,6 +264,18 @@ def test_cli_through_authenticated_transport_and_offline_verification(
 
     asyncio.run(run())
     assert len(prompts) == 6
+    for args in clients:
+        with Vault.open(args[3], PASSWORD) as vault:
+            record = vault.get(args[1])
+            state = collection_review.status(record, outcomes.read(record))
+            assert state["status"] == expected
+            if expected == "matched":
+                assert outcomes.for_forecast(record)["handoff"]["collected"] == 66
+                assert state["reported_total"] == 66
+            else:
+                assert state["reported_total"] is None
+                with pytest.raises(ValueError, match="held for review"):
+                    outcomes.for_forecast(record)
     assert outcome_cli.main(["verify-group", *clients[2], "--proof", str(prior)]) == 0
     historical = capsys.readouterr()
     assert json.loads(historical.out)["status"] == "ready"
@@ -270,6 +287,24 @@ def test_cli_through_authenticated_transport_and_offline_verification(
     assert json.loads(capsys.readouterr().out)["status"] == expected
     assert outcome_cli.main(["verify-group", *clients[1], "--proof", str(proof)]) == 1
     assert not capsys.readouterr().out
+    # A later independent correction changes the current observation. The
+    # signed original count must still verify offline without being sent again.
+    with Vault.open(clients[0][3], PASSWORD) as vault:
+        uid = clients[0][1]
+        record = vault.get(uid)
+        fields = dict(record["features"][outcomes._FEATURE]["actual"])
+        fields.update(received=reported - 1, paid_minor=(reported - 1) * 27)
+        preview = collection_review.preview(record, fields)
+        collection_review.resolve(
+            vault, uid, owners[0], vault.revision(), confirm=preview["preview_id"], fields=fields
+        )
+        with pytest.raises(ValueError, match="corrected outcome"):
+            count_client._selected(vault, uid, owners[0])
+        revision = vault.revision()
+    assert outcome_cli.main(offline) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == expected
+    with Vault.open(clients[0][3], PASSWORD) as vault:
+        assert vault.revision() == revision
     tampered = json.loads(proof.read_bytes())
     tampered["payload"]["result"]["status"] = (
         "matched" if expected == "discrepancy" else "discrepancy"
@@ -401,6 +436,32 @@ def test_recheck_recall_at_transport_boundary(household, tmp_path, monkeypatch, 
     asyncio.run(exercise())
     submitted = agent._journal.load()[1]["count_check"]["submissions"]
     assert withdrawn and bool(submitted) == (stage == "acknowledgment")
+
+
+def test_existing_direct_session_requires_consent_to_add_local_review(household):
+    args, sent, *_ = household
+    vault, uid, *_ = args
+    _start(household)
+    original = vault.get(uid)
+    with pytest.raises(ValueError, match="no earlier submission"):
+        _run(args, "link", lambda _: pytest.fail("Cannot submit a count while linking"))
+    assert not any(item["count_check"]["kind"] == "masked-count" for item in sent)
+    report, _ = _run(args, "submit")
+    assert report["status"] == "waiting_counts"
+    # Restore the old note alongside the already submitted session.
+    vault.replace(uid, {k: v for k, v in original.items() if k != "id"})
+    old_revision = vault.revision()
+    with pytest.raises(count_client.EarlierSubmission, match="predates"):
+        _run(args, "status")
+    with pytest.raises(ValueError, match="Cancelled"):
+        _run(args, "link", lambda _: False)
+    assert vault.revision() == old_revision
+    restored, _ = _run(args, "link")
+    assert restored == report
+    assert vault.revision() != old_revision
+    with pytest.raises(ValueError, match="held for review"):
+        outcomes.for_forecast(vault.get(uid))
+    assert sum(item["count_check"]["kind"] == "masked-count" for item in sent) == 1
 
 
 def test_early_signed_proof_stays_readable_after_later_approval(household):

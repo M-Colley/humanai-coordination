@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from humanai_coordination import (
+    collection_review,
     count_client,
     handoff,
     ledger,
@@ -13,6 +14,7 @@ from humanai_coordination import (
     private_case,
     private_cli,
     private_reconcile,
+    stock_book,
 )
 from humanai_coordination import private_market as trade
 from humanai_coordination.messages import message_id
@@ -99,6 +101,21 @@ def test_reconcile_every_client_recomputes_same_result_and_retries(booked, third
     assert results[0] == results[1] == results[2]
     assert results[0]["status"] == expected
     assert results[0]["collected"] == 66
+    assert results[0]["reported_total"] == 42 + third
+    for i in range(3):
+        with Vault.open(_home(d, i), PASSWORD) as vault:
+            (record,) = vault.records()
+            state = collection_review.status(record, outcomes.read(record))
+            assert state["status"] == expected
+            assert state["transcript_id"] == results[0]["transcript_id"]
+            assert state["reported_total"] == 42 + third
+            rows = stock_book._read(vault, d.r.sku).rows
+            if expected == "matched":
+                assert rows[0].uid == record["id"]
+            else:
+                assert not rows
+                with pytest.raises(ValueError, match="held for review"):
+                    outcomes.for_forecast(record)
     assert len(results[0]["transcript_id"]) == 64
     before = {path: path.read_bytes() for path in d.board.iterdir()}
     assert len(before) == 8
@@ -110,6 +127,46 @@ def test_reconcile_every_client_recomputes_same_result_and_retries(booked, third
             assert set(fields) <= {"handoff_id", "roster_id", "mask_key", "value"}
             assert fields["handoff_id"] == message_id(d.signed)
             assert b"extra_minor" not in raw and b"secret" not in raw
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_ambiguous_delivery_persists_a_hold_until_exact_retry(booked, monkeypatch, published):
+    d = booked
+    original = private_cli.Exchange.send
+    attempted = []
+
+    def interrupt(board, message, **kwargs):
+        if message["kind"] != "collection-count" or message["sender"] != d.a.public_key:
+            return original(board, message, **kwargs)
+        attempted.append(message)
+        if published:
+            original(board, message, **kwargs)
+        raise ConnectionError("Connection lost")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(private_cli.Exchange, "send", interrupt)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = [pool.submit(_check, d, i, n) for i, n in enumerate([24, 18, 24])]
+            with pytest.raises(ConnectionError, match="lost"):
+                jobs[0].result()
+            with Vault.open(_home(d, 0), PASSWORD) as vault:
+                (record,) = vault.records()
+                state = collection_review.status(record, outcomes.read(record))
+                assert state["status"] == "pending"
+                assert state["submission_id"] == message_id(attempted[0])
+                assert not stock_book._read(vault, d.r.sku).rows
+            scoped.undo()
+            recovered = _check(d, 0, 24)
+            assert jobs[1].result() == jobs[2].result() == recovered
+    slot = d.board / f"collection-count.{d.a.public_key}.json"
+    assert json.loads(slot.read_bytes()) == attempted[0]
+    with Vault.open(_home(d, 0), PASSWORD) as vault:
+        (record,) = vault.records()
+        assert outcomes.for_forecast(record)["received"] == 24
+        revision = vault.revision()
+    assert _check(d, 0, 24) == recovered
+    with Vault.open(_home(d, 0), PASSWORD) as vault:
+        assert vault.revision() == revision
 
 
 def test_enrollment_and_count_require_separate_decisions(booked):
