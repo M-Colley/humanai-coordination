@@ -52,7 +52,7 @@ def _plan(folder, pk):
     return json.loads(output.stdout)
 
 
-def _exchange(buyers, seller, key, pk, day, inventories, pool):
+def _exchange(buyers, seller, key, pk, started_at, inventories, pool):
     for folder in buyers:
         _buyer(folder, "coordinator.json", "join")
     for folder in buyers:
@@ -66,7 +66,7 @@ def _exchange(buyers, seller, key, pk, day, inventories, pool):
             _json(folder / "buyer-alternative.json").get("pool") == pool,
             "A revised household round changed the agreed expense policy.",
         )
-        needs.append(practice._sign(folder, units, day, ids, alternative=True))
+        needs.append(practice._sign(folder, units, started_at, ids, alternative=True))
         practice._alternative_buyer(folder, "join")
     plan = _plan(seller, pk)
     _require(
@@ -375,7 +375,7 @@ def verify(root, *, pool=False, unanimous=False):
     # Assign the six missed units to the smallest household in the shared cost case.
     handout = (24, 12, 30) if pool else (24, 18, 24)
     expense = _POOL if pool else None
-    coordinator, seller, key, buyers, day, inventories, _ = practice._setup(
+    coordinator, seller, key, buyers, started_at, inventories, _ = practice._setup(
         root, pool=expense, unanimous=unanimous
     )
     _require("pool" not in _json(seller / "option.json"), "The store received the cost policy.")
@@ -418,7 +418,7 @@ def verify(root, *, pool=False, unanimous=False):
         ) as port:
             for folder in buyers:
                 _write(folder / "coordinator.json", _route(port, "coordinator.pem"))
-            receipt_id = _exchange(buyers, seller, key, pk, day, inventories, expense)
+            receipt_id = _exchange(buyers, seller, key, pk, started_at, inventories, expense)
 
     # After the services stop, reopen the shop's booking with the supplier's key.
     role = _pickup_round(seller)
@@ -444,6 +444,7 @@ def verify(root, *, pool=False, unanimous=False):
         and shop["net_stock_level"] == 24,
         "The shop failed to preserve the other customer's allocation.",
     )
+    day = datetime.fromtimestamp(started_at, UTC).date()
     observed = datetime.combine(
         day + timedelta(days=1), datetime.min.time(), tzinfo=UTC
     ) + timedelta(hours=12)
