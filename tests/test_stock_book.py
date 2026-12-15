@@ -12,7 +12,7 @@ pytest.importorskip("aitwin")
 from aitwin.capture import observation
 from aitwin.vault import Vault
 
-TODAY = datetime.now(UTC).date()
+TODAY = datetime(2026, 12, 14, tzinfo=UTC).date()
 SKU = "diapers-size-4"
 PASSWORD = "private test passphrase"
 
@@ -26,7 +26,18 @@ def note(sku=SKU, uses=("recall",), *, description="On hand 47 restocked 12", da
     )
 
 
-def test_discovery_filters_private_notes_across_pages_and_sorts_by_day(tmp_path):
+@pytest.fixture
+def stock_clock(monkeypatch):
+    # Keep the boundary between today's and tomorrow's counts fixed across UTC midnight.
+    class StockClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.combine(TODAY, cls.min.time(), tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(stock_book, "datetime", StockClock)
+
+
+def test_discovery_filters_private_notes_across_pages_and_sorts_by_day(tmp_path, stock_clock):
     path = tmp_path / "stock.vault"
     with Vault.create(path, PASSWORD) as vault:
         first = vault.add(note(description="On hand 50 restocked 0", days=16))
@@ -57,7 +68,7 @@ def test_discovery_filters_private_notes_across_pages_and_sorts_by_day(tmp_path)
         )
 
 
-def test_add_checks_revision_and_duplicate_days_and_requires_selection(tmp_path):
+def test_add_checks_revision_and_duplicate_days_and_requires_selection(tmp_path, stock_clock):
     path = tmp_path / "stock.vault"
     with Vault.create(path, PASSWORD):
         pass

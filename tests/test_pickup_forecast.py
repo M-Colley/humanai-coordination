@@ -172,7 +172,17 @@ def test_pickup_cli_reviews_private_terms_and_exports_minimal_need(
     encrypted, tmp_path, capsys, monkeypatch
 ):
     owner = Identity.generate()
-    now = datetime.now(UTC)
+
+    # Exercise the first second of the UTC day. Today's noon would be a future count.
+    class Morning(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 15, tzinfo=UTC).astimezone(tz)
+
+    now = Morning.now(UTC)
+    monkeypatch.setattr(twin, "datetime", Morning)
+    monkeypatch.setattr(household, "datetime", Morning)
+    monkeypatch.setattr(market, "time", now.timestamp)
     round_ = _round(owner, now)
     config = tmp_path / "round.json"
     config.write_text(json.dumps(round_.to_dict()), encoding="utf-8")
@@ -192,7 +202,7 @@ def test_pickup_cli_reviews_private_terms_and_exports_minimal_need(
                 f"On hand {row['on_hand']} restocked {row['restocked']}",
                 tags=["stock-count", SKU],
                 uses=["recall"],
-                occurred_at=f"{row['date']}T12:00:00+00:00",
+                occurred_at=f"{row['date']}T00:00:00+00:00",
             )
             for row in counts
         ]

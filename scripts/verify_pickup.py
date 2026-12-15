@@ -57,7 +57,7 @@ def _inventory(directory, units, day):
     return ids
 
 
-def _sign(directory, units, day, ids, *, alternative=False):
+def _sign(directory, units, started_at, ids, *, alternative=False):
     from aitwin.vault import Vault
 
     name = "buyer-alternative.json" if alternative else "round.json"
@@ -73,7 +73,8 @@ def _sign(directory, units, day, ids, *, alternative=False):
         "reference_unit_minor": _DIRECT_UNIT,
         "max_unit_minor": 28,
         "extra_pickup_minor": extra_cost,
-        "as_of": day,
+        # Both synthetic decisions use the inventory snapshot clock, even across midnight.
+        "now": started_at,
     }
     path = directory / "inventory.vault"
     before = path.read_bytes()
@@ -164,8 +165,8 @@ def _setup(root, *, pool=None, unanimous=False):
         copyfile(coordinator / "tls" / "public.pem", directory / "coordinator.pem")
         ids = _inventory(directory, units, day)
         inventories.append(ids)
-        original_needs.append(_sign(directory, units, day, ids))
-    return coordinator, supplier, supplier_key, buyers, day, inventories, original_needs
+        original_needs.append(_sign(directory, units, now, ids))
+    return coordinator, supplier, supplier_key, buyers, now, inventories, original_needs
 
 
 def _alternative_buyer(directory, action, *arguments, error=None):
@@ -351,7 +352,9 @@ def _supplier_result(supplier, buyers):
 
 
 def verify(root):
-    coordinator, supplier, supplier_key, buyers, day, inventories, original_needs = _setup(root)
+    coordinator, supplier, supplier_key, buyers, started_at, inventories, original_needs = _setup(
+        root
+    )
     with _running(
         supplier,
         "supplier",
@@ -379,7 +382,7 @@ def verify(root):
                 _write(directory / "coordinator.json", _route(port, "coordinator.pem"))
             _original_round(buyers, supplier)
             needs = [
-                _sign(directory, units, day, ids, alternative=True)
+                _sign(directory, units, started_at, ids, alternative=True)
                 for directory, units, ids in zip(buyers, _UNITS, inventories, strict=True)
             ]
             _require(

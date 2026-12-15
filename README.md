@@ -4,6 +4,18 @@ HumanAI Coordination pools buyer needs and checks whether the proposed group pri
 
 This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humanai-twin). An agent supplies an explicit quantity and price limit. The coordination workflow exchanges signed requests, quotes and approvals without requiring a memory vault or access to captured media.
 
+## Try a pickup as a household member
+
+[Open the offline fare experiment](https://github.com/M-Colley/humanai-coordination/releases/download/v0.11.1/fare-lab.html) after downloading it. Raise the private fare from 31p to 39p. When six items are missing from household C, changing the fee rule before voting turns C's 3p loss into a 3p saving. Household B gives up 6p of its earlier saving. Ten missing items leave the supplier worse off. These examples use synthetic inputs.
+
+[Download the agent lab](https://github.com/M-Colley/humanai-coordination/releases/download/v0.11.1/agent-lab.zip) for the desktop negotiation, separate stations, a Django Oscar collection exercise and a combined creative and stock study in one Twin. Extract the archive and run this command inside its `agent-lab` directory. The desktop exercise requires Tk.
+
+```sh
+uv run --no-project --python 3.12 --with-requirements runtime.txt python -B scripts/desktop.py
+```
+
+[Setup, controls and experimental checks](https://github.com/M-Colley/humanai-coordination/releases/tag/v0.11.1)
+
 ## Negotiate across devices with one signed invitation per agent
 
 Each household and shop can use a separate computer. The coordinator hosts two TLS listeners. A participant checks one signed invitation against an independently verified coordinator key. The household keeps its inventory, reminder, expenses, local proposal and encrypted receipt on its own device.
