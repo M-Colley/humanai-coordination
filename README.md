@@ -6,15 +6,17 @@ This project can run alongside [HumanAI Twin](https://github.com/M-Colley/humana
 
 ## Try a pickup as a household member
 
-[Open the offline fare experiment](https://github.com/M-Colley/humanai-coordination/releases/download/v0.12.0/fare-lab.html) after downloading it. Raise the private fare from 31p to 39p. When six items are missing from household C, changing the fee rule before voting turns C's 3p loss into a 3p saving. Household B gives up 6p of its earlier saving. Ten missing items leave the supplier worse off. These examples use synthetic inputs.
+[Open the offline fare experiment](https://github.com/M-Colley/humanai-coordination/releases/download/v0.13.0/fare-lab.html) after downloading it. Raise the private fare from 31p to 39p. When six items are missing from household C, changing the fee rule before voting turns C's 3p loss into a 3p saving. Household B gives up 6p of its earlier saving. Ten missing items leave the supplier worse off. These examples use synthetic inputs.
 
-[Download the agent lab](https://github.com/M-Colley/humanai-coordination/releases/download/v0.12.0/agent-lab.zip) for the desktop negotiation, separate stations, a Django Oscar collection exercise and a combined creative and stock study in one Twin. Extract the archive and run this command inside its `agent-lab` directory. The desktop exercise requires Tk.
+[Try the offline privacy exercise](https://github.com/M-Colley/humanai-coordination/releases/download/v0.13.0/pickup-privacy.html) to see how much an observer could infer from the reports.
+
+[Download the agent lab](https://github.com/M-Colley/humanai-coordination/releases/download/v0.13.0/agent-lab.zip) for the desktop negotiation, separate stations, a Django Oscar collection exercise and a combined creative and stock study in one Twin. Extract the archive and run this command inside its `agent-lab` directory. The desktop exercise requires Tk.
 
 ```sh
 uv run --no-project --python 3.12 --with-requirements runtime.txt python -B scripts/desktop.py
 ```
 
-[Setup, controls and experimental checks](https://github.com/M-Colley/humanai-coordination/releases/tag/v0.12.0)
+[Setup, controls and experimental checks](https://github.com/M-Colley/humanai-coordination/releases/tag/v0.13.0)
 
 ## Negotiate across devices with one signed invitation per agent
 
@@ -25,6 +27,12 @@ uv run --python 3.12 --locked --group twin python scripts/verify_private_network
 ```
 
 The local exercise starts three households, two shops, a coordinator and its relay. You can approve or stop the third household’s order. The scripted rehearsal also tests receipt recovery after a relay restart. [Prepare independent agents and run the container test](docs/private-network.md) · [Inspect the signed exchange results](research/private-network.json)
+
+## Resolve a disputed pickup before agents use it again
+
+A household that submits a masked count now signs a local review in its encrypted Twin. Incomplete or disputed checks block the use of that note for stock forecasts and price limits. Each owner can inspect the original evidence and confirm or correct their observation offline. [Review a household record](docs/private-collection.md#resolve-a-hold-offline)
+
+In the [disputed station run](research/stations.json), three households reported 64 units against the shop's 66. All three forecasts stopped. A scripted recount changed C's record from 22 units to 24. Its calculated saving changed from −3p to +3p. Its agent could then use the corrected record in a fresh booking. The original signed messages remained unchanged. A real disagreement needs independent evidence.
 
 ## Check what arrived and use the outcome for the next order
 

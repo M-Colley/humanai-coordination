@@ -38,7 +38,7 @@ def _count(record, sku, cutoff, *, baseline=False):
         raise ValueError("A selected stock count is in the future.")
     additions = int(match[2])
     if outcomes._FEATURE in record.get("features", {}):
-        outcomes.read(record, now=cutoff.timestamp())
+        outcomes.for_forecast(record, now=cutoff.timestamp())
         # Receipts at the start of the series precede all measured intervals.
         if baseline:
             additions = 0

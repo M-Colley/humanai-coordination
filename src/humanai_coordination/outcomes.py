@@ -112,8 +112,10 @@ def _receipt_key(report):
     return _digest(b"humanai-pickup-outcome-v1", [report["buyer"], report["receipt_id"]])
 
 
-def read(record, *, now=None):
-    """Recheck consent, the signed reservation and the consistency of the recalled tally."""
+def _verified(record, *, now=None):
+    """Recheck consent, the signed reservation and any signed local review."""
+    from . import collection_review
+
     if (
         record.get("modality") != "note"
         or record.get("encoder") != "owner"
@@ -124,8 +126,12 @@ def read(record, *, now=None):
     try:
         data = record["features"][_FEATURE]
         optional = ("handoff",) if "handoff" in data else ()
+        # Earlier readers reject unexpected fields in this envelope. Requiring
+        # the signed review ID also prevents those readers using a held note.
+        if "review_id" in data:
+            optional += ("review_id",)
         market._shape(data, "round", "need", "proof", "actual", "preview_id", *optional)
-        if optional and data["handoff"] is None:
+        if "handoff" in data and data["handoff"] is None:
             raise ValueError("The stored supplier handoff is missing.")
         market._shape(data["actual"], *_FIELDS)
         round_ = market.Round.from_dict(data["round"])
@@ -146,6 +152,22 @@ def read(record, *, now=None):
         or record.get("tags") != list(dict.fromkeys(("stock-count", report["sku"])))
     ):
         raise ValueError("The selected tally no longer matches its pickup outcome.")
+    return report, collection_review.status(record, report)
+
+
+def read(record, *, now=None):
+    """Inspect a verified pickup locally, including a record held for review."""
+    return _verified(record, now=now)[0]
+
+
+def for_forecast(record, *, now=None):
+    """Check both the original evidence and any local decision about its reliability."""
+    report, review = _verified(record, now=now)
+    if review and review["decision"] == "held":
+        raise ValueError(
+            "This pickup outcome is held for review. Check the delivery, then use "
+            "humanai-private review or omit this note from both counts and cost history."
+        )
     return report
 
 

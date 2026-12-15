@@ -308,3 +308,54 @@ def test_synthetic_launch_skips_password_dialog_and_closes_vault(root, setup, mo
     assert count_window.launch(setup.args) == 0
     assert opened[0].worker.closed.is_set()
     assert not setup.sent
+
+
+def test_earlier_session_can_attach_its_result_without_resubmitting(root, setup, monkeypatch):
+    from tkinter import Toplevel
+
+    from aitwin.vault import Vault
+
+    from humanai_coordination import collection_review, outcomes
+
+    # Emulate a v0.12 session with a valid submission and its original unmodified note.
+    args = setup.args
+    with Vault.open(args.vault, PASSWORD) as vault:
+        original = vault.get(args.id)
+    finish = _others(setup)
+    ui = count_window.CountWindow(Toplevel(root), args, PASSWORD)
+    _settle(ui)
+    _click(ui, "enroll")
+    _click(ui, "accept")
+    _click(ui, "submit")
+    _click(ui, "accept")
+    finish(ui.summary, 29)
+    _close(ui)
+    with Vault.open(args.vault, PASSWORD) as vault:
+        vault.replace(args.id, {k: v for k, v in original.items() if k != "id"})
+        before = vault.revision()
+
+    reopened = count_window.CountWindow(root, args, PASSWORD)
+    _settle(reopened)
+    assert "Review earlier result" in _click(reopened, "status")
+    assert reopened.buttons["submit"].cget("text") == "Review earlier result"
+    request = reopened.worker.request
+
+    def link(action):
+        assert action == "link"
+        request(action)
+
+    monkeypatch.setattr(reopened.worker, "request", link)
+    _click(reopened, "submit")
+    assert reopened.buttons["accept"].cget("text") == "Save local status"
+    assert "without sending another count" in reopened.details.get("1.0", "end")
+    assert "Cancelled" in _click(reopened, "decline")
+    with Vault.open(args.vault, PASSWORD) as vault:
+        assert vault.revision() == before
+    _click(reopened, "submit")
+    assert "totals differ" in _click(reopened, "accept")
+    assert reopened.buttons["submit"].instate(["disabled"])
+    assert setup.sent.count("masked-count") == 1
+    _close(reopened)
+    with Vault.open(args.vault, PASSWORD) as vault:
+        record = vault.get(args.id)
+        assert collection_review.status(record, outcomes.read(record))["decision"] == "held"

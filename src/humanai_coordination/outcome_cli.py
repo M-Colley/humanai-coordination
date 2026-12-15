@@ -131,13 +131,23 @@ def review_and_save(path, round_, need, proof, guard, *, handoff, case, password
 
 
 def _show(args):
+    from . import collection_review
+
     with _unlock(args.vault, password_stdin=args.password_stdin) as vault:
         revision = vault.revision()
         try:
-            report = outcomes.read(vault.get(args.id))
+            record = vault.get(args.id)
+            report = outcomes.read(record)
+            review = collection_review.status(record, report)
         except KeyError:
             raise ValueError("The selected pickup outcome is unavailable.") from None
         with vault.guard_revision(revision):
+            if review:
+                print(
+                    f"Group comparison {review['status']}. Local decision {review['decision']}. "
+                    "Use humanai-private review for the household decision.",
+                    file=sys.stderr,
+                )
             print(json.dumps(report, indent=2, allow_nan=False), flush=True)
 
 
@@ -146,7 +156,7 @@ _STATUS = {
     "ready": "Review the complete roster before choosing Submit.",
     "waiting_counts": "Your submission is recorded. Other households still need to submit.",
     "matched": "The coordinator reports matching totals. This cannot establish who received each unit.",
-    "discrepancy": "The totals differ. Review the distribution together before relying on these records.",
+    "discrepancy": "The totals differ. Review the delivery and run humanai-private review before using this note.",
 }
 
 
@@ -166,7 +176,7 @@ def _group(args):
             _require_new(args.proof)
 
     def consent(prompt):
-        word = "ENROLL" if args.action == "enroll" else "SHARE"
+        word = {"enroll": "ENROLL", "link": "LINK", "submit": "SHARE"}[args.action]
         print(prompt, file=sys.stderr)
         return _prompt(f"Type {word} to proceed. Any other answer cancels.") == word
 
@@ -175,8 +185,8 @@ def _group(args):
         if offline:
             report = count_client.verify_saved(vault, args.id, owner, args.session, reply)
         else:
-            report, reply = asyncio.run(
-                count_client.check_group(
+            report, reply, revision = asyncio.run(
+                count_client._checked_group(
                     vault,
                     args.id,
                     owner,
@@ -238,7 +248,9 @@ def main(argv=None):
         if name != "verify-group":
             cmd.add_argument("--route", type=Path, required=True)
         if name == "check-group":
-            cmd.add_argument("--action", choices=["enroll", "status", "submit"], required=True)
+            cmd.add_argument(
+                "--action", choices=["enroll", "status", "submit", "link"], required=True
+            )
         if name != "group-window":
             cmd.add_argument("--proof", type=Path, required=name == "verify-group")
     args = parser.parse_args(argv)

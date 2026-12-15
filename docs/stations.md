@@ -97,15 +97,27 @@ Comparing the reports is optional. Run the second command together on all three 
 
 One test uses a 31p fare for C. The agents agree on charges of 30p, 24p and 36p. The owners report receiving 24, 18 and 24 diapers. That matches the shop's 66. The households report saving 42p, 30p and 5p. A second test uses a 39p fare and equal 30p charges. C reports receiving 22. The reports now add to 64. C loses 3p. The disagreement cannot identify which account is wrong. Matching totals also permit offsetting errors.
 
-## 7. Decide again with selected history
+## 7. Review a disagreement without the relay
 
-Keep the household stations. Initialize a fresh coordinator and a new shop as in step 1. Issue a new invitation with the three existing household keys and only the new key after `--shops`. Verify the new keys and invitations again. Existing household identities link the rounds. Omit disputed outcomes from future decisions. Saving a report and comparing counts are independent.
+The agent saves a signed hold in the encrypted note before sending its count. Updating the note removes linked reminders and learned comparisons. A pending check or discrepancy prevents that note from influencing stock and price forecasts. An exact retry of a completed comparison leaves the note unchanged.
+
+```sh
+python scripts/station.py review PRIVATE_DIR --id OUTCOME_ID
+```
+
+Type `VIEW` to inspect the hold. Check physical stock and receipts independently. Use `KEEP` to confirm the observation or `CORRECT` to enter all six values again. Type `CONFIRM` after reviewing the changes. Cancelling leaves the hold intact. With `--correct`, the same command can reopen a previously compared note.
+
+In the second scripted scenario A and B confirm. C's independent recount gives 24 units, an item payment of 648p, 69p of expenses and two additional units on hand. This changes C's calculated result from −3p to +3p. The shared total stays at 64 and the original group verdict remains a discrepancy. A corrected observation cannot publish a second count. The local review leaves the first board, store and encrypted decisions unchanged.
+
+## 8. Decide again with selected history
+
+Keep the household stations. Initialize a fresh coordinator and a new shop as in step 1. Issue a new invitation with the three existing household keys and only the new key after `--shops`. Verify the new keys and invitations again. Existing household identities link the rounds. Omit unresolved outcomes from both stock and expense selections. Saving a report and comparing counts are independent.
 
 ```sh
 python scripts/station.py preview PRIVATE_DIR --invite NEW_INVITE --coordinator NEW_HUB_KEY --outcome OUTCOME_ID --target-days 15
 python scripts/station.py run PRIVATE_DIR --invite NEW_INVITE --coordinator NEW_HUB_KEY --outcome OUTCOME_ID --target-days 15
 ```
 
-Each household can preview its local forecast before the relay starts. Use the same expenses and the matched outcomes. In the same-day exercise a five-day target leaves A with enough stock. A 15-day target gives orders of 24, 18 and 36 and maximum prices of 28p, 28p and 27p. The selected count replaces the initial count of the same UTC date in the forecast. Both remain in the vault. Each new forecast starts with the initial observations and one selected outcome.
+Each household can preview its local forecast before the relay starts. Use the same expenses and the matched or independently reviewed outcomes. In the same-day exercise a five-day target leaves A with enough stock. A 15-day target gives orders of 24, 18 and 36 and maximum prices of 28p, 28p and 27p. The selected count replaces the initial count of the same UTC date in the forecast. Both remain in the vault. Each new forecast starts with the initial observations and one selected outcome.
 
 For a new booking, start the relay, coordinator and shop as in step 3. Each household runs the second command, unlocks again and decides whether to join, vote and approve. A new encrypted decision directory keeps the earlier evidence intact. The simulated shop offers 26p for 78 units. Its margin calculation allows a shortfall of six units. At 72 collected the projected advantage over its alternative is 4p. The second booking ends before collection. No payments occur.

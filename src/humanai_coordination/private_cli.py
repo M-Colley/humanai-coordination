@@ -536,8 +536,8 @@ def _reconcile(args, role, owner):
         )
     if result["status"] == "discrepancy":
         print(
-            "The totals differ. Review the distribution together before using these notes "
-            "in another forecast.",
+            "The totals differ. Review the distribution together. Use humanai-private "
+            "review offline to inspect the local hold and check your household record.",
             file=sys.stderr,
         )
     else:
@@ -686,9 +686,29 @@ def main(argv=None):
         if name == "supplier":
             p.add_argument("--supply", type=Path)
             p.add_argument("--ledger", required=True, type=Path)
+    review = commands.add_parser(
+        "review", help="Inspect or resolve a household collection locally without a relay"
+    )
+    review.add_argument("--key", required=True, type=Path)
+    review.add_argument("--vault", required=True, type=Path)
+    review.add_argument("--id", required=True, help="Local pickup outcome ID")
+    review.add_argument(
+        "--correct",
+        action="store_true",
+        help="Reopen an already reviewed observation to correct the household account",
+    )
+    review.add_argument(
+        "--password-stdin", action="store_true", help="Read the passphrase from a private pipe"
+    )
     args = parser.parse_args(argv)
     try:
         identity = Identity.load(args.key)
+        if args.command == "review":
+            from . import collection_review_cli
+
+            report = collection_review_cli.run(args, identity)
+            print(json.dumps(report, indent=2, allow_nan=False))
+            return 0
         role = _invitation(args, identity)
         _validate(args, role)
         handler = {

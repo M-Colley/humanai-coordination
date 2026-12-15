@@ -109,10 +109,15 @@ def masked(secret: bytes, handoff_id: str, keys: list[str], received: int) -> in
     return total % _MODULUS
 
 
-def matches(values: list[int], collected: int) -> bool:
-    """Compare the sum after the caller checks exactly one response per roster member."""
-    _integer(collected, 0, _MAX_UNITS, "collected count")
+def reported_total(values: list[int]) -> int:
+    """Recover the group total after checking one response per enrolled household."""
     if type(values) is not list or not 2 <= len(values) <= 100:
         raise ValueError("Provide a list of 2 to 100 masked counts.")
     total = sum(_integer(value, 0, _MODULUS - 1, "masked count") for value in values)
-    return total % _MODULUS == collected
+    return total % _MODULUS
+
+
+def matches(values: list[int], collected: int) -> bool:
+    """Compare the sum after the caller checks exactly one response per roster member."""
+    _integer(collected, 0, _MAX_UNITS, "collected count")
+    return reported_total(values) == collected

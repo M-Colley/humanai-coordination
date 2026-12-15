@@ -6,10 +6,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import count_mask, market, outcomes
+from . import collection_review, count_mask, market, outcomes
 from .cli import _message, _write_message
 from .messages import message_id
 from .transport import exchange
+
+
+class EarlierSubmission(ValueError):
+    """A previously submitted count needs consent before linking it to the note."""
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,7 @@ class _Check:
     reserved: int
     group_reserved: int
     supplier_key: str
+    tracked: bool
 
     def bounds(self):
         """What could a coordinator infer if all bounded reports match?"""
@@ -104,15 +109,25 @@ class _Check:
         return bytes.fromhex(market._key(data["secret"]))
 
 
-def _selected(vault, uid, owner):
+def _selected(vault, uid, owner, *, historical=False):
     revision = vault.revision()
     try:
         note = vault.get(uid)
     except KeyError:
         raise ValueError("The selected outcome is unavailable.") from None
-    report = outcomes.read(note)
+    report, state = outcomes._verified(note)
     if report["buyer"] != owner.public_key or "handoff" not in report:
         raise ValueError("Use your own saved outcome with the supplier's signed handoff.")
+    if state and state["decision"] == "corrected":
+        if not historical:
+            raise ValueError(collection_review.CORRECTED)
+        # Only the original count and digest can reproduce the old commitment.
+        # This path verifies a saved reply and never contacts a peer.
+        report = {
+            **report,
+            "received": state["original_received"],
+            "preview_id": state["original_preview_id"],
+        }
     source = note["features"][outcomes._FEATURE]
     return revision, _Check(
         market.Round.from_dict(source["round"]),
@@ -126,6 +141,7 @@ def _selected(vault, uid, owner):
         report["reserved"],
         source["proof"]["payload"]["result"]["receipt"]["payload"]["quantity"],
         source["handoff"]["sender"],
+        state is not None,
     )
 
 
@@ -207,7 +223,7 @@ def _lock_path(session):
 
 def verify_saved(vault, uid, owner, session, reply):
     """Check an earlier signed result offline. A pending reply may now be stale."""
-    revision, check = _selected(vault, uid, owner)
+    revision, check = _selected(vault, uid, owner, historical=True)
     path = Path(session)
     result = _inspect(check, check.session(path), reply, _lock_path(path), offline=True)
     with vault.guard_revision(revision):
@@ -216,8 +232,16 @@ def verify_saved(vault, uid, owner, session, reply):
 
 async def check_group(vault, uid, owner, endpoint, session, *, action, confirm=None):
     """Enroll, poll or authorize one count. Confirmations run locally before release."""
-    if action not in ("enroll", "status", "submit"):
-        raise ValueError("Choose enroll, status or submit.")
+    report, reply, _ = await _checked_group(
+        vault, uid, owner, endpoint, session, action=action, confirm=confirm
+    )
+    return report, reply
+
+
+async def _checked_group(vault, uid, owner, endpoint, session, *, action, confirm=None):
+    """Also return the verified revision to guard the CLI's optional proof export."""
+    if action not in ("enroll", "status", "submit", "link"):
+        raise ValueError("Choose enroll, status, submit or link.")
     revision, check = _selected(vault, uid, owner)
     path = Path(session)
     lock = _lock_path(path)
@@ -262,15 +286,59 @@ async def check_group(vault, uid, owner, endpoint, session, *, action, confirm=N
                 "The vault changed after sending. Your message may have arrived."
             ) from exc
 
+    def result(summary, reply, revision, tracked):
+        if tracked and summary["status"] in ("matched", "discrepancy"):
+            # The coordinator signs a new delivery nonce on every refresh. Bind
+            # the stable verdict to the exact signed submission and roster.
+            revision = collection_review.finish(
+                vault,
+                uid,
+                owner,
+                revision,
+                roster_id=summary["roster_id"],
+                submission_id=summary["submission_id"],
+                transcript_id=outcomes._digest(b"humanai-direct-count-result-v1", summary),
+                reported_total=check.collected if summary["status"] == "matched" else None,
+            )
+        with vault.guard_revision(revision):
+            return summary, reply, revision
+
     summary, reply = await send(registration)
+    if action == "link" and not summary["submission_id"]:
+        raise ValueError("The coordinator has no earlier submission to link. Refresh status.")
     if action != "submit" or summary["status"] != "ready":
-        return summary, reply
+        if summary["submission_id"] and not check.tracked:
+            # Version 0.12 and earlier made no changes to the vault on submission.
+            if action != "link":
+                raise EarlierSubmission(
+                    "This count predates local review. Use link to attach its existing "
+                    "result to the outcome before relying on it."
+                )
+            prompt = (
+                "You already shared this count. Save its existing status in the local "
+                "note without sending another count? This invalidates linked reminders "
+                "and comparisons. Pending or disputed results block forecasts until review."
+            )
+            if confirm is None or confirm(prompt) is not True:
+                raise ValueError("Cancelled before saving the earlier count status.")
+            revision = collection_review.begin(
+                vault,
+                uid,
+                owner,
+                revision,
+                roster_id=summary["roster_id"],
+                submission_id=summary["submission_id"],
+            )
+            return result(summary, reply, revision, True)
+        return result(summary, reply, revision, check.tracked)
     keys = reply["payload"]["result"]["keys"]
     prompt = (
         "What you share\n"
         f"Your agent will mask your count of {check.received} received units and send one "
         "signed value to the coordinator. A submission cannot be changed or recalled. "
-        "Your costs and remaining stock stay local.\n\n"
+        "Your costs and remaining stock stay local. Saving a review to the note removes "
+        "linked reminders and comparisons. Pending or disputed counts block forecasts "
+        "until you review the delivery.\n\n"
         "What the coordinator can learn\n"
         f"The coordinator learns the sum for all {summary['members']} households, even if it "
         f"differs from the supplier's {check.collected} units. Small groups and other known "
@@ -288,7 +356,15 @@ async def check_group(vault, uid, owner, endpoint, session, *, action, confirm=N
             _write_message(lock, commitment)
         if _message(lock) != commitment:
             raise ValueError("The local submission record changed.")
+    revision = collection_review.begin(
+        vault,
+        uid,
+        owner,
+        revision,
+        roster_id=summary["roster_id"],
+        submission_id=message_id(contribution),
+    )
     summary, reply = await send(contribution, commitment)
     if summary["submission_id"] != message_id(contribution):
         raise ValueError("The coordinator did not acknowledge the contribution.")
-    return summary, reply
+    return result(summary, reply, revision, True)
