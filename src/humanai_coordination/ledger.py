@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from re import fullmatch
 
-from . import consent, market
+from . import consent, handoff, market
 from .market import _MAX_UNIT_MINOR, _MAX_UNITS, _integer, _quote, _read, _shape, _sign
 from .messages import _canonical, decode_message, message_id, verify_message
 
@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS reservations (
     supplier TEXT NOT NULL, round_id TEXT NOT NULL, request_id TEXT NOT NULL,
     sku TEXT NOT NULL, region TEXT NOT NULL, currency TEXT NOT NULL,
     quantity INTEGER NOT NULL, receipt TEXT NOT NULL,
+    PRIMARY KEY (supplier, round_id)
+)
+"""
+_HANDOFF_TABLE = """
+CREATE TABLE IF NOT EXISTS handoffs (
+    supplier TEXT NOT NULL, round_id TEXT NOT NULL, handoff TEXT NOT NULL,
     PRIMARY KEY (supplier, round_id)
 )
 """
@@ -31,6 +37,11 @@ class _Booking:
     quantity: int
     unit_minor: int
     pickup: market.Pickup | None = None
+    final: dict | None = None
+
+    @property
+    def used(self):
+        return self.quantity if self.final is None else self.final["collected"]
 
 
 class Unavailable(ValueError):
@@ -41,11 +52,9 @@ def _stock_bucket(supplier_id, scope):
     return supplier_id, scope.sku, scope.region, scope.currency
 
 
-def _stock_used(db, bucket):
-    rows = db.execute(
-        f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=?", (bucket[0],)
-    )
-    return sum(_booking(bucket[0], row).quantity for row in rows if row[2:5] == bucket[1:])
+def _stock_used(db, bucket, *, now):
+    bookings, _ = _inventory_bookings(db, bucket, (), now=now)
+    return sum(booking.used for booking in bookings)
 
 
 def _has_table(db, name):
@@ -88,8 +97,8 @@ def _round_booking(db, supplier_id, round_):
 
 
 @contextmanager
-def _read_inventory(path):
-    """Read one consistent ledger snapshot without creating an empty ledger."""
+def _existing_inventory(path, *, write=False):
+    """Open a consistent snapshot or transaction without creating an empty ledger."""
     path = Path(path).absolute()
     try:
         mode = path.stat().st_mode
@@ -98,12 +107,13 @@ def _read_inventory(path):
         return
     if not stat.S_ISREG(mode):
         raise ValueError("Choose a regular supplier ledger file.")
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15)) as db, db:
-        db.execute("BEGIN")
+    uri = path.as_uri() + ("?mode=rw" if write else "?mode=ro")
+    with closing(sqlite3.connect(uri, uri=True, timeout=15)) as db, db:
+        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield db
 
 
-def _booking(supplier_id, row):
+def _booking(supplier_id, row, *, signed_handoff=None, now=None):
     round_id, reservation_id, sku, region, currency, quantity, encoded = row
     receipt = verify_message(decode_message(encoded), expected_sender=supplier_id)
     if (
@@ -155,26 +165,50 @@ def _booking(supplier_id, row):
         quantity,
         payload["unit_minor"],
         pickup,
+        handoff._for_receipt(receipt, pickup, signed_handoff, now=now)
+        if signed_handoff is not None
+        else None,
     )
 
 
-def _supply_bookings(supplier_id, supply, path, observed_rounds):
-    """Read this stock bucket and detect other bookings for observed round IDs."""
+def _stored_handoff(db, supplier_id, round_id):
+    if not _has_table(db, "handoffs"):
+        return None
+    row = db.execute(
+        "SELECT handoff FROM handoffs WHERE supplier=? AND round_id=?", (supplier_id, round_id)
+    ).fetchone()
+    return None if row is None else decode_message(row[0])
+
+
+def _inventory_bookings(db, bucket, observed_rounds, *, now):
+    """Count released stock only after authenticating the supplier's final tally."""
     bookings, other_rounds = [], set()
-    with _read_inventory(path) as db:
-        if db is None or not _has_table(db, "reservations"):
-            return bookings, other_rounds
-        _, sku, region, currency = _stock_bucket(supplier_id, supply)
-        rows = db.execute(
-            f"SELECT {_BOOKING_COLUMNS} FROM reservations WHERE supplier=? ORDER BY round_id",
-            (supplier_id,),
-        )
-        for row in rows:
-            if row[2:5] == (sku, region, currency):
-                bookings.append(_booking(supplier_id, row))
-            elif row[0] in observed_rounds:
-                other_rounds.add(_booking(supplier_id, row).round_id)
+    if db is None or not _has_table(db, "reservations"):
+        return bookings, other_rounds
+    supplier_id, sku, region, currency = bucket
+    if _has_table(db, "handoffs"):
+        source = "handoff FROM reservations LEFT JOIN handoffs USING (supplier, round_id)"
+    else:
+        source = "NULL FROM reservations"
+    rows = db.execute(
+        f"SELECT {_BOOKING_COLUMNS}, {source} WHERE supplier=? ORDER BY round_id",
+        (supplier_id,),
+    )
+    for row in rows:
+        if row[2:5] == (sku, region, currency):
+            signed = decode_message(row[-1]) if row[-1] is not None else None
+            bookings.append(_booking(supplier_id, row[:-1], signed_handoff=signed, now=now))
+        elif row[0] in observed_rounds:
+            other_rounds.add(_booking(supplier_id, row[:-1]).round_id)
     return bookings, other_rounds
+
+
+def _supply_bookings(supplier_id, supply, path, observed_rounds, *, now=None):
+    """Read this stock bucket and detect other bookings for observed round IDs."""
+    with _existing_inventory(path) as db:
+        return _inventory_bookings(
+            db, _stock_bucket(supplier_id, supply), observed_rounds, now=now
+        )
 
 
 def quote(round_, supplier, request_message, supply, path, *, now=None):
@@ -191,7 +225,7 @@ def quote(round_, supplier, request_message, supply, path, *, now=None):
             raise
         raise Unavailable(str(exc)) from exc
     supplier_id = supplier.public_key
-    with _read_inventory(path) as db:
+    with _existing_inventory(path) as db:
         if db is not None:
             row = _round_booking(db, supplier_id, round_)
             if row is not None:
@@ -202,8 +236,9 @@ def quote(round_, supplier, request_message, supply, path, *, now=None):
                     )
                 return offer
             _check_inquiry(db, supplier_id, round_, request_message)
-            if _has_table(db, "reservations") and (
-                _stock_used(db, _stock_bucket(supplier_id, round_)) + offer["payload"]["quantity"]
+            if (
+                _stock_used(db, _stock_bucket(supplier_id, round_), now=now)
+                + offer["payload"]["quantity"]
                 > supply.stock
             ):
                 raise Unavailable("The supplier lacks unreserved inventory for the entire group.")
@@ -254,7 +289,7 @@ def reserve(
             raise Unavailable(str(exc)) from exc
         if price != claims["unit_minor"]:
             raise Unavailable("The quote differs from this supplier's current volume policy.")
-        used = _stock_used(db, stock_bucket)
+        used = _stock_used(db, stock_bucket, now=now)
         if used + claims["quantity"] > supply.stock:
             raise Unavailable("The supplier lacks unreserved inventory for the entire group.")
         receipt = _sign(
@@ -298,21 +333,63 @@ def verify_receipt(round_, reservation, receipt):
     return result
 
 
-def recover_receipt(round_, supplier_id, reservation, path):
-    """Read the original receipt for this exact authorized booking, even after expiry."""
+def _receipt_for(db, round_, supplier_id, reservation):
     order = verify_message(
         reservation,
         expected_sender=round_.coordinator,
         expected_recipient=market._key(supplier_id),
     )
     consent.checked_claims(round_, order)
-    with _read_inventory(path) as db:
-        row = _round_booking(db, supplier_id, round_) if db is not None else None
-        if row is None:
-            raise Unavailable("No reservation is recorded for this supplier and round.")
-        _booking(supplier_id, row)
-        if row[1] != message_id(order):
-            raise ValueError("The supplier booked a different reservation in this round.")
-        receipt = decode_message(row[-1])
+    row = _round_booking(db, supplier_id, round_) if db is not None else None
+    if row is None:
+        raise Unavailable("No reservation is recorded for this supplier and round.")
+    _booking(supplier_id, row)
+    if row[1] != message_id(order):
+        raise ValueError("The supplier booked a different reservation in this round.")
+    receipt = decode_message(row[-1])
     verify_receipt(round_, order, receipt)
-    return receipt
+    return order, receipt
+
+
+def recover_receipt(round_, supplier_id, reservation, path):
+    """Read the original receipt for this exact authorized booking, even after expiry."""
+    with _existing_inventory(path) as db:
+        _, receipt = _receipt_for(db, round_, supplier_id, reservation)
+        return receipt
+
+
+def collect(round_, supplier_identity, reservation, path, *, confirm, collected, now=None):
+    """Close one pickup exactly once. Matching retries recover the original signature."""
+    supplier_id = supplier_identity.public_key
+    with _existing_inventory(path, write=True) as db:
+        order, receipt = _receipt_for(db, round_, supplier_id, reservation)
+        if confirm != message_id(receipt):
+            raise ValueError("Confirm the exact supplier receipt ID.")
+        _integer(collected, 0, receipt["payload"]["quantity"], "final collected quantity")
+        previous = _stored_handoff(db, supplier_id, round_.round_id)
+        if previous is not None:
+            payload = handoff.verify(round_, order, receipt, previous, now=now)
+            if collected != payload["collected"]:
+                raise ValueError("This pickup already closed with a different count.")
+            return previous
+        signed = handoff.issue(
+            round_, supplier_identity, order, receipt, collected=collected, now=now
+        )
+        handoff.verify(round_, order, receipt, signed, now=now)
+        db.execute(_HANDOFF_TABLE)
+        db.execute(
+            "INSERT INTO handoffs (supplier, round_id, handoff) VALUES (?, ?, ?)",
+            (supplier_id, round_.round_id, json.dumps(signed)),
+        )
+        return signed
+
+
+def recover_handoff(round_, supplier_id, reservation, path, *, now=None):
+    """Recover the verified final pickup count for this exact booking."""
+    with _existing_inventory(path) as db:
+        order, receipt = _receipt_for(db, round_, supplier_id, reservation)
+        signed = _stored_handoff(db, supplier_id, round_.round_id)
+        if signed is None:
+            raise Unavailable("No handoff is recorded for this reservation.")
+        handoff.verify(round_, order, receipt, signed, now=now)
+        return signed

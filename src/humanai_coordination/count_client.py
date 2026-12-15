@@ -24,6 +24,7 @@ class _Check:
     collected: int
     reserved: int
     group_reserved: int
+    supplier_key: str
 
     def bounds(self):
         """What could a coordinator infer if all bounded reports match?"""
@@ -72,7 +73,7 @@ class _Check:
             },
         )
 
-    def session(self, path, *, create=False):
+    def session(self, path, *, create=False, kind="local-count-session"):
         # A key can be reused only to retry this exact observation. The owner
         # keeps this signed private file locally. No network call receives it.
         if not os.path.lexists(path):
@@ -82,7 +83,7 @@ class _Check:
                 raise ValueError("Enroll first and keep the original private session file.")
             secret = count_mask.generate()
             saved = self.owner.sign(
-                "local-count-session",
+                kind,
                 self.round.round_id,
                 {"secret": secret.hex(), "review": self.review, "handoff_id": self.handoff_id},
                 self.owner.public_key,
@@ -94,7 +95,7 @@ class _Check:
         ):
             raise ValueError("Choose an owner-only regular session file.")
         key = self.owner.public_key
-        data = market._read(self.round, _message(path), "local-count-session", (key,), key)
+        data = market._read(self.round, _message(path), kind, (key,), key)
         market._shape(data, "secret", "review", "handoff_id")
         if data["review"] != self.review or data["handoff_id"] != self.handoff_id:
             raise ValueError(
@@ -124,6 +125,7 @@ def _selected(vault, uid, owner):
         report["handoff"]["collected"],
         report["reserved"],
         source["proof"]["payload"]["result"]["receipt"]["payload"]["quantity"],
+        source["handoff"]["sender"],
     )
 
 

@@ -1,0 +1,111 @@
+[
+  {
+    "protocol": "synthetic-stations-v2",
+    "single_account_loopback": true,
+    "separate_public_keys": 6,
+    "household_passwords": 3,
+    "offline_reviews": 5,
+    "wrong_coordinator_blocked": true,
+    "wrong_recipient_blocked": true,
+    "household_receipts": 3,
+    "approvals_per_household": 3,
+    "units": 72,
+    "unit_pence": 27,
+    "fee_rule": "weighted",
+    "fee_shares": [
+      30,
+      24,
+      36
+    ],
+    "private_cost_C": 31,
+    "lowest_gain_C": 5,
+    "rival_declined": true,
+    "identical_receipt_on_recovery": 5,
+    "pickup": {
+      "signed_collected": 66,
+      "signed_released": 6,
+      "identical_handoff_on_recovery": true,
+      "wrong_receipt_blocked": true,
+      "different_count_blocked": true,
+      "save_declined_before_retry": true,
+      "enrollment_declined_before_retry": true,
+      "encrypted_outcomes": 3,
+      "reported_units": [
+        24,
+        18,
+        24
+      ],
+      "reported_net_pence": [
+        42,
+        30,
+        5
+      ],
+      "reconciliation": "matched",
+      "identical_transcripts": 3
+    },
+    "followup": {
+      "offline_previews": 4,
+      "shorter_horizon_abstention": true,
+      "original_cases_preserved": true,
+      "reused_outcomes": 3,
+      "target_days_from_initial_count": 15,
+      "units": [
+        24,
+        18,
+        36
+      ],
+      "limit_pence": [
+        28,
+        28,
+        27
+      ],
+      "unit_pence": 26,
+      "supplier": "new synthetic shop"
+    }
+  },
+  {
+    "protocol": "synthetic-stations-v2",
+    "single_account_loopback": true,
+    "separate_public_keys": 6,
+    "household_passwords": 3,
+    "offline_reviews": 5,
+    "wrong_coordinator_blocked": true,
+    "wrong_recipient_blocked": true,
+    "household_receipts": 3,
+    "approvals_per_household": 3,
+    "units": 72,
+    "unit_pence": 27,
+    "fee_rule": "equal",
+    "fee_shares": [
+      30,
+      30,
+      30
+    ],
+    "private_cost_C": 39,
+    "lowest_gain_C": 3,
+    "rival_declined": true,
+    "identical_receipt_on_recovery": 5,
+    "pickup": {
+      "signed_collected": 66,
+      "signed_released": 6,
+      "identical_handoff_on_recovery": true,
+      "wrong_receipt_blocked": true,
+      "different_count_blocked": true,
+      "save_declined_before_retry": true,
+      "enrollment_declined_before_retry": true,
+      "encrypted_outcomes": 3,
+      "reported_units": [
+        24,
+        18,
+        22
+      ],
+      "reported_net_pence": [
+        42,
+        24,
+        -3
+      ],
+      "reconciliation": "discrepancy",
+      "identical_transcripts": 3
+    }
+  }
+]

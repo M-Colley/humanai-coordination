@@ -9,7 +9,14 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from . import market, transport
 from .messages import message_id, verify_message
-from .private_channels import BATCH, HOUSEHOLD, SHOP, household_fields, shop_fields
+from .private_channels import (
+    BATCH,
+    HOUSEHOLD,
+    LATE_PUBLICATIONS,
+    SHOP,
+    household_fields,
+    shop_fields,
+)
 
 
 class RelayExchange:
@@ -87,7 +94,7 @@ class RelayExchange:
                 else:
                     household_fields(row)
                 saved = row
-            if saved["kind"] != "receipt":
+            if saved["kind"] not in LATE_PUBLICATIONS:
                 self.round.require_open()
             return {"put": saved}
 
@@ -107,6 +114,11 @@ class RelayExchange:
         kind, key = row["kind"], row["sender"]
         if kind not in kinds or key not in keys or row["round_id"] != self.round.round_id:
             raise ValueError("The relay returned a different round, signer or message.")
+        if self.store and (
+            key != self.round.coordinator
+            or kind not in {"request", "reservation", "not-selected"}
+        ):
+            raise ValueError("Expected a coordinator message for this store.")
         if kind in ("reservation", "not-selected"):
             if self.store and row["recipient"] != self.owner.public_key:
                 raise ValueError("The coordinator addressed a different supplier.")
@@ -115,8 +127,12 @@ class RelayExchange:
         elif kind in SHOP or kind == "approval":
             if row["recipient"] != self.round.coordinator:
                 raise ValueError("Expected a message to this coordinator.")
+            if kind in SHOP:
+                shop_fields(row, self.round)
         elif row["recipient"] is not None:
             raise ValueError("Expected a shared message.")
+        if kind in HOUSEHOLD:
+            household_fields(row)
         return row
 
     def _wait(self, kinds, keys, *, closed_ok=False):
@@ -152,5 +168,5 @@ class RelayExchange:
     def read(self, kind, key, *, closed_ok=False):
         return self.wait([kind], key, closed_ok=closed_ok)
 
-    def households(self, kind):
-        return self._wait([kind], self.round.approval_keys)
+    def households(self, kind, *, closed_ok=False):
+        return self._wait([kind], self.round.approval_keys, closed_ok=closed_ok)

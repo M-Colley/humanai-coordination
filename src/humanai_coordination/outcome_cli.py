@@ -31,12 +31,19 @@ def _whole(label):
     return int(value)
 
 
-def _unlock(path):
+def _unlock(path, *, password_stdin=False):
     from aitwin.vault import Vault
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
-        return Vault.open(path, getpass.getpass("Vault passphrase: "))
+        return Vault.open(
+            path, input("") if password_stdin else getpass.getpass("Vault passphrase: ")
+        )
+
+
+def separate_vaults(case, target):
+    if case.resolve() == target.resolve() or case.samefile(target):
+        raise ValueError("Choose separate vaults for the private case and household outcomes.")
 
 
 def _record(args):
@@ -46,25 +53,29 @@ def _record(args):
 
         if any(paths):
             raise ValueError("Use --case alone or supply --round, --need and --proof together.")
-        if args.case.resolve() == args.vault.resolve() or args.case.samefile(args.vault):
-            raise ValueError(
-                "Choose separate vaults for the private case and household outcomes."
-            )
+        separate_vaults(args.case, args.vault)
         print("Unlock the private pickup case.", file=sys.stderr)
         with _unlock(args.case) as case:
             revision = case.revision()
             round_, need, proof = private_case.evidence(case)
-            return _review(args, round_, need, proof, case.guard_revision(revision))
+            return _review(args, round_, need, proof, lambda: case.guard_revision(revision))
     if not all(paths):
         raise ValueError("Supply --case or all three of --round, --need and --proof.")
     round_ = Round.from_dict(_configuration(args.round))
     need = _message(args.need)
     proof = _message(args.proof)
-    return _review(args, round_, need, proof, nullcontext())
+    return _review(args, round_, need, proof, nullcontext)
 
 
 def _review(args, round_, need, proof, guard):
     handoff = _message(args.handoff) if args.handoff else None
+    return review_and_save(
+        args.vault, round_, need, proof, guard, handoff=handoff, case=args.case is not None
+    )
+
+
+def review_and_save(path, round_, need, proof, guard, *, handoff, case, password_stdin=False):
+    """Collect the owner's account locally and require a separate recall decision."""
     print(
         f"Enter counts for your household. Give costs in minor units of {round_.currency}. "
         "Use zero for any amount that did not apply.",
@@ -77,11 +88,12 @@ def _review(args, round_, need, proof, guard):
         if verified["phase"] != "reserved":
             raise ValueError("Only a signed stock reservation can support an outcome.")
         share = verified["terms"]["pool"]["share_minor"]
-        print(
-            f"Approved share of common expenses: {share} minor units. Include your actual share "
-            "once in additional expenses, together with personal costs.",
-            file=sys.stderr,
-        )
+        with guard():
+            print(
+                f"Approved share of common expenses: {share} minor units. Include your actual "
+                "share once in additional expenses, together with personal costs.",
+                file=sys.stderr,
+            )
     fields = {
         "observed_at": _prompt("Count time in ISO 8601 with UTC offset:").strip(),
         "received": _whole("Units actually received from this pickup:"),
@@ -99,7 +111,8 @@ def _review(args, round_, need, proof, guard):
             "You report the units your household received and the amounts you spent.",
             file=sys.stderr,
         )
-    print(json.dumps(report, indent=2, allow_nan=False), file=sys.stderr)
+    with guard():
+        print(json.dumps(report, indent=2, allow_nan=False), file=sys.stderr)
     if (
         _prompt(
             "Type SAVE to store the count, costs and signed evidence in your encrypted vault "
@@ -108,17 +121,17 @@ def _review(args, round_, need, proof, guard):
         != "SAVE"
     ):
         raise ValueError("Cancelled before saving.")
-    if args.case is not None:
+    if case:
         print("Unlock the household vault to save the outcome.", file=sys.stderr)
-    with _unlock(args.vault) as vault, guard:
+    with _unlock(path, password_stdin=password_stdin) as vault, guard():
         uid, inserted = outcomes.save(
             vault, round_, need, proof, confirm=report["preview_id"], **fields
         )
-    print(json.dumps({"id": uid, "inserted": inserted}))
+    return {"id": uid, "inserted": inserted}
 
 
 def _show(args):
-    with _unlock(args.vault) as vault:
+    with _unlock(args.vault, password_stdin=args.password_stdin) as vault:
         revision = vault.revision()
         try:
             report = outcomes.read(vault.get(args.id))
@@ -200,6 +213,9 @@ def main(argv=None):
     show = commands.add_parser("show", help="check the evidence and display the local outcome")
     show.add_argument("--vault", type=Path, required=True)
     show.add_argument("--id", required=True)
+    show.add_argument(
+        "--password-stdin", action="store_true", help="Read a passphrase from a private pipe"
+    )
     practice = commands.add_parser(
         "practice-group", help="try a local check with two scripted households"
     )
@@ -228,7 +244,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
-            _record(args)
+            print(json.dumps(_record(args)))
         elif args.command == "show":
             _show(args)
         elif args.command == "inspect-group":

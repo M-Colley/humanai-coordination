@@ -98,6 +98,8 @@ python -m humanai_coordination.private_cli coordinator --round round.json --key 
 python -m humanai_coordination.private_cli recover --round round.json --key buyer.key --board "$BOARD" --evidence local
 ```
 
+Use the [signed collection commands](private-collection.md) to close the shop ledger and check whether the household counts agree. For a file exchange, replace the invitation and coordinator arguments with the corresponding local round and store or board paths.
+
 After pickup the household can record an observation in its Twin. Add `--handoff handoff.json` if the supplier provides a signed collection count. Include the actual fee once in the reported expenses. Recheck the amounts before allowing recall. The order vault and recalled outcome have independent lifetimes. Deleting one leaves the other in place.
 
 ```sh

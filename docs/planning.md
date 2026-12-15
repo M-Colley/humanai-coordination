@@ -8,7 +8,13 @@ The optional [Django Oscar workflow](oscar.md#review-demand-and-close-a-pickup) 
 
 Run `humanai-live plan --round round.json --key supplier.key --supply policy.json --ledger stock.db` in the supplier directory. The [pickup workflow](pickup.md) adds `pickup_windows` when the ledger or eligible inquiries contain scheduled pickups. The plan groups records by exact start time, end time and site. Overlapping windows remain distinct. Each row separates booked units and handoffs from open units and handoffs. A closed request, expired request or conflicting unbooked revision contributes zero open handoffs.
 
-A signed booking counts once even after its inquiry disappears. The schedule includes past bookings. A booking records the planned handoff. It does not prove collection. With a private pickup floor, each booked row estimates handling cost and remaining surplus using the supplier's current costs. Subtract the surplus from comparable direct orders separately to estimate the supplier's gain. Keep these private reports on the supplier's computer.
+A signed booking counts once even after its inquiry disappears. The schedule includes past bookings that still await a final count. A booking records the planned handoff. It does not prove collection. With a private pickup floor, each booked row estimates handling cost and remaining surplus using the supplier's current costs. Subtract the surplus from comparable direct orders separately to estimate the supplier's gain. Keep these private reports on the supplier's computer.
+
+## Account for collection
+
+The [private pickup workflow](private-collection.md) closes the selected booking with one signed supplier count. Retain the configured starting stock. The planner subtracts active booked units and collected units from that baseline. A closed booking leaves the pickup schedule. Its original quantity stays in the booking history. The report adds `collected_units` and `released_units` to inventory after the first closure. Released units accumulate across bookings. Rebooking them can make this cumulative count exceed the current stock.
+
+Collected revenue assumes payment at the signed unit price for each collected item. The cost estimate uses the current unit cost and assumes zero handling for a full release. A shop that incurs preparation costs for a missed pickup needs to include them in its assessment. These figures estimate margin. Check payment and actual costs independently.
 
 ## Quote from current availability
 
@@ -37,6 +43,8 @@ The report counts repeated copies of the same request once. A request that alrea
 | `below_minimum_quantity` | The request is smaller than the lowest volume tier. It contributes to observed open demand and contributes zero units to the stock shortfall. |
 | `expired` | The round ended before a booking was recorded. The quantity remains in the observed subtotal. |
 | `booked` | The ledger contains a booking for this exact request. That booking still counts after the round ends. |
+| `collected` | The shop signed a positive final count. The row also gives the number released. |
+| `released` | The shop released the whole booking. |
 | `different_request_booked` | Another request already received the booking for this round. |
 | `different_stock_bucket_booked` | The supplier already used this round identifier for a booking in another stock bucket. |
 | `conflicting_request` | The supplier has multiple verified versions of this unbooked round. Resolve the conflicting versions before counting their units. |

@@ -1,0 +1,83 @@
+{
+  "protocol": "private-collection-v1",
+  "synthetic": true,
+  "single_account_loopback": true,
+  "scripted_decisions": true,
+  "payments": 0,
+  "concurrent_booking_processes": 7,
+  "signed_invitations": 5,
+  "wrong_chime_blocked": true,
+  "declined_join_blocked": true,
+  "quotes_pence": [
+    28,
+    27
+  ],
+  "selected_pence": 27,
+  "verified_approvals_per_household": 3,
+  "fee_rule": "weighted",
+  "shares_pence": [
+    30,
+    24,
+    36
+  ],
+  "collection_after_booking_expiry": true,
+  "stock_after_booking": {
+    "booked_units": 72,
+    "collected_units": 0,
+    "released_units": 0,
+    "available_units": 28
+  },
+  "stock_after_pickup": {
+    "booked_units": 0,
+    "collected_units": 66,
+    "released_units": 6,
+    "available_units": 34
+  },
+  "conflicting_count_rejected": true,
+  "tampered_handoff_rejected": true,
+  "cancelled_before_saving": true,
+  "recovery": {
+    "relay_restarted": true,
+    "restored_identical_handoffs": 2,
+    "restored_identical_receipts": 2,
+    "supplier_bookings": 1,
+    "household_retries_without_duplicates": 3
+  },
+  "masked_reconciliation": {
+    "status": "matched",
+    "members": 3,
+    "board_messages": 6,
+    "collected": 66,
+    "same_transcript": true,
+    "replayed_count_unchanged": true
+  },
+  "offline_outcomes_recalled": 3,
+  "received_units": [
+    24,
+    18,
+    24
+  ],
+  "net_vs_30p_pence": [
+    42,
+    30,
+    5
+  ],
+  "local_followup": {
+    "target_days_from_initial_count": 15,
+    "units": [
+      24,
+      18,
+      36
+    ],
+    "cap_before_replay_pence": [
+      29,
+      29,
+      28
+    ],
+    "cap_after_replay_pence": [
+      28,
+      28,
+      27
+    ]
+  }
+}
