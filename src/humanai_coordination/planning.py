@@ -23,17 +23,33 @@ def _economics(quantity, unit_minor, unit_cost_minor):
     }
 
 
+def _outcome(booking):
+    if booking.final is None:
+        return {}
+    return {
+        "status": "collected" if booking.used else "released",
+        "collected": booking.used,
+        "released": booking.final["released"],
+        "recorded_at": booking.final["recorded_at"],
+    }
+
+
 def _booking_row(booking, supply):
     row = {
         "round_id": booking.round_id,
         "request_id": booking.request_id,
         "quantity": booking.quantity,
-        **_economics(booking.quantity, booking.unit_minor, supply.unit_cost_minor),
+        **_economics(booking.used, booking.unit_minor, supply.unit_cost_minor),
+        **_outcome(booking),
     }
     if booking.pickup is not None:
         row["pickup"] = asdict(booking.pickup)
         if supply.pickup_floor is not None:
-            handling = booking.pickup.handoffs * supply.pickup_floor.handling_minor
+            handling = (
+                booking.pickup.handoffs * supply.pickup_floor.handling_minor
+                if booking.used
+                else 0
+            )
             row["estimated_handling_minor"] = handling
             row["estimated_surplus_after_handling_minor"] = (
                 row["estimated_margin_minor"] - handling
@@ -98,19 +114,28 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
     pairs. Their coordinators must already be pinned in those rounds. An
     identical request counts once. Conflicting unbooked versions need operator
     resolution. Booked requests count once, even when observed again.
+
+    Supply.stock is the baseline. Closed bookings retain the original quantity
+    and debit only signed collected units. Released units count cumulatively,
+    including units reserved again. Revenue estimates use the signed unit price
+    and assume payment per collected unit. A zero count assumes no handling.
     """
     supplier_id = _key(supplier_public_key)
     now = time() if now is None else now
     groups = _observe(supplier_id, supply, observations)
-    receipts, other_rounds = _supply_bookings(supplier_id, supply, path, groups)
+    receipts, other_rounds = _supply_bookings(supplier_id, supply, path, groups, now=now)
     bookings = {booking.round_id: booking for booking in receipts}
-    booked_units = sum(booking.quantity for booking in bookings.values())
-    available = max(0, supply.stock - booked_units)
+    active = [booking for booking in receipts if booking.final is None]
+    closed = [booking for booking in receipts if booking.final is not None]
+    booked_units = sum(booking.quantity for booking in active)
+    collected_units = sum(booking.used for booking in closed)
+    used = booked_units + collected_units
+    available = max(0, supply.stock - used)
     booking_rows = []
     pickup_windows = {}
     for booking in bookings.values():
         booking_rows.append(_booking_row(booking, supply))
-        if booking.pickup is not None:
+        if booking.pickup is not None and booking.final is None:
             _schedule(pickup_windows, booking.pickup, booking.quantity, "booked")
     request_rows = []
     for round_id, messages in sorted(groups.items()):
@@ -118,9 +143,10 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
         for request_id, (round_, quantity) in sorted(messages.items()):
             row = {"round_id": round_id, "request_id": request_id, "quantity": quantity}
             if booking is not None:
-                row["status"] = (
-                    "booked" if booking.request_id == request_id else "different_request_booked"
-                )
+                if booking.request_id == request_id:
+                    row.update(_outcome(booking) or {"status": "booked"})
+                else:
+                    row["status"] = "different_request_booked"
             elif round_id in other_rounds:
                 row["status"] = "different_stock_bucket_booked"
             elif len(messages) > 1:
@@ -140,8 +166,26 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
     policy_ineligible = quantities["policy_ineligible"]
     open_demand = open_eligible + quantities["below_minimum_quantity"] + policy_ineligible
     observed = open_demand + quantities["expired"] + quantities["booked"]
-    revenue = sum(row["revenue_minor"] for row in booking_rows)
+    revenue = sum(booking.quantity * booking.unit_minor for booking in active)
     estimated_cost = booked_units * supply.unit_cost_minor
+    final_inventory, final_pricing, final_demand = {}, {}, {}
+    if closed:
+        final_inventory = {
+            "collected_units": collected_units,
+            "released_units": sum(booking.final["released"] for booking in closed),
+        }
+        collected_revenue = sum(booking.used * booking.unit_minor for booking in closed)
+        collected_cost = collected_units * supply.unit_cost_minor
+        final_pricing = {
+            "collected_revenue_minor": collected_revenue,
+            "estimated_collected_cost_minor": collected_cost,
+            "estimated_collected_margin_minor": collected_revenue - collected_cost,
+        }
+        observed += quantities["collected"] + quantities["released"]
+        final_demand = {
+            "observed_collected_units": sum(row.get("collected", 0) for row in request_rows),
+            "observed_released_units": sum(row.get("released", 0) for row in request_rows),
+        }
     return {
         "sku": supply.sku,
         "region": supply.region,
@@ -150,7 +194,8 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
             "stock_units": supply.stock,
             "booked_units": booked_units,
             "available_units": available,
-            "overcommitted_units": max(0, booked_units - supply.stock),
+            "overcommitted_units": max(0, used - supply.stock),
+            **final_inventory,
         },
         "pricing": {
             "current_unit_cost_minor": supply.unit_cost_minor,
@@ -159,9 +204,10 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
             "booked_revenue_minor": revenue,
             "estimated_booked_cost_minor": estimated_cost,
             "estimated_booked_margin_minor": revenue - estimated_cost,
+            **final_pricing,
             "booked_units_below_current_margin_floor": sum(
                 booking.quantity
-                for booking in receipts
+                for booking in active
                 if booking.unit_minor - supply.unit_cost_minor < supply.minimum_margin_minor
             ),
         },
@@ -170,6 +216,7 @@ def plan(supplier_public_key, supply, path, observations, *, now=None):
             "observed_rounds": len(groups),
             "resolved_observed_units": observed,
             "observed_booked_units": quantities["booked"],
+            **final_demand,
             "expired_unbooked_units": quantities["expired"],
             "open_unbooked_units": open_demand,
             "open_below_minimum_quantity_units": quantities["below_minimum_quantity"],

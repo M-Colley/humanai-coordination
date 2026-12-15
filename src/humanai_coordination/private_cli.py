@@ -12,7 +12,7 @@ from itertools import combinations
 from pathlib import Path
 from time import monotonic, sleep
 
-from . import buyer, ledger, market, private_inference, private_sum, twin
+from . import buyer, handoff, ledger, market, private_inference, private_sum, twin
 from . import private_market as trade
 from .cli import _configuration, _message, _write_message
 from .messages import Identity, message_id, verify_message
@@ -27,8 +27,11 @@ _BOARD = {
     "quote",
     "reservation",
     "receipt",
+    "handoff",
+    "collection-key",
+    "collection-count",
 }
-_STORE = {"request", "quote", "reservation", "receipt", "not-selected"}
+_STORE = {"request", "quote", "reservation", "receipt", "handoff", "not-selected"}
 
 
 def _repeat_exact(path, row):
@@ -54,7 +57,10 @@ class Exchange:
     def _file(self, kind, key):
         if kind not in self.allowed:
             raise ValueError("That message must stay private.")
-        return self.path / f"{kind}.{market._key(key)}.json"
+        path = self.path / f"{kind}.{market._key(key)}.json"
+        if path.is_symlink():
+            raise ValueError("Use the original message file.")
+        return path
 
     def send(self, message, *, send_guard=nullcontext):
         with send_guard():
@@ -84,8 +90,8 @@ class Exchange:
     def read(self, kind, key, *, closed_ok=False):
         return self.wait([kind], key, closed_ok=closed_ok)
 
-    def households(self, kind):
-        return [self.read(kind, key) for key in self.round.approval_keys]
+    def households(self, kind, *, closed_ok=False):
+        return [self.read(kind, key, closed_ok=closed_ok) for key in self.round.approval_keys]
 
 
 def _shop(args, role, key):
@@ -112,17 +118,45 @@ def _exchange(args, role, owner, *, store=False):
     return Exchange(args.board, role, args.timeout)
 
 
+def _collection_report(row):
+    data = row["payload"]
+    return dict(
+        phase="collected" if data["collected"] else "released", handoff_id=message_id(row), **data
+    )
+
+
 def _supplier(args, role, owner):
     if role.buyers or role.pool or owner.public_key not in role.suppliers:
         raise ValueError("Use the supplier's invitation and matching key.")
     shop = _exchange(args, role, owner, store=True)
+    if (args.confirm_receipt is None) != (args.collected is None):
+        raise ValueError("Specify both --collected and --confirm-receipt.")
+    if args.collected is not None or args.recover_handoff:
+        order = shop.read("reservation", role.coordinator, closed_ok=True)
+        if args.recover_handoff:
+            statement = ledger.recover_handoff(role, owner.public_key, order, args.ledger)
+        else:
+            statement = ledger.collect(
+                role,
+                owner,
+                order,
+                args.ledger,
+                confirm=args.confirm_receipt,
+                collected=args.collected,
+            )
+        receipt = ledger.recover_receipt(role, owner.public_key, order, args.ledger)
+        handoff.verify(role, order, receipt, statement)
+        # Restore a lost receipt before announcing collection. Both slots are immutable.
+        shop.send(receipt)
+        shop.send(statement)
+        return _collection_report(statement)
     if args.recover_receipt:
         order = shop.read("reservation", role.coordinator, closed_ok=True)
         receipt = ledger.recover_receipt(role, owner.public_key, order, args.ledger)
         shop.send(receipt)
         return {
-            "phase": "reserved",
-            "quantity": receipt["payload"]["quantity"],
+            "phase": "receipt_recovered",
+            "original_quantity": receipt["payload"]["quantity"],
             "receipt_id": message_id(receipt),
         }
     if not args.supply:
@@ -151,17 +185,23 @@ def _coordinate(args, role, owner):
     if role.coordinator != owner.public_key or set(role.buyers) != set(role.approval_keys):
         raise ValueError("Use the coordinator key and a full roster.")
     board = Exchange(args.board, role, args.timeout)
-    if args.recover_receipt:
+    if args.recover_receipt or args.relay_handoff:
         order = board.read("reservation", role.coordinator, closed_ok=True)
         key = order["recipient"]
         if key not in role.suppliers:
             raise ValueError("The reservation names an unknown supplier.")
-        receipt = _shop(args, role, key).read("receipt", key, closed_ok=True)
+        shop = _shop(args, role, key)
+        receipt = shop.read("receipt", key, closed_ok=True)
         claims = ledger.verify_receipt(role, order, receipt)
         board.send(receipt)
+        if args.relay_handoff:
+            statement = shop.read("handoff", key, closed_ok=True)
+            handoff.verify(role, order, receipt, statement)
+            board.send(statement)
+            return _collection_report(statement)
         return {
-            "phase": "reserved",
-            "quantity": claims["quantity"],
+            "phase": "receipt_recovered",
+            "original_quantity": claims["quantity"],
             "receipt_id": message_id(receipt),
         }
     if not args.comparison_minor:
@@ -442,6 +482,69 @@ def _owner(args, role, owner):
         return _collect(args, role, owner, case)
 
 
+def _record(args, role, owner):
+    from . import outcome_cli, private_case
+
+    path = args.evidence / "order.vault"
+    outcome_cli.separate_vaults(path, args.vault)
+    print("Unlock the private pickup case.", file=sys.stderr)
+    with outcome_cli._unlock(path, password_stdin=args.password_stdin) as case:
+        revision = case.revision()
+        stored, need, proof = private_case.evidence(case)
+        if stored != role or role.buyers != (owner.public_key,):
+            raise ValueError("Use the invitation and key matching this encrypted decision.")
+        result = proof["payload"]["result"]
+        receipt = result["receipt"]
+        board = _exchange(args, role, owner)
+        statement = board.read("handoff", receipt["sender"], closed_ok=True)
+        with case.guard_revision(revision):
+            totals = handoff.verify(role, result["reservation"], receipt, statement)
+            stamp = datetime.fromtimestamp(totals["recorded_at"], UTC).isoformat()
+            print(
+                f"Supplier signed {totals['collected']} collected and {totals['released']} "
+                f"released at {stamp}. Use a count at or after this time. Only your vault "
+                "receives the household details.",
+                file=sys.stderr,
+            )
+        return outcome_cli.review_and_save(
+            args.vault,
+            role,
+            need,
+            proof,
+            lambda: case.guard_revision(revision),
+            handoff=statement,
+            case=True,
+            password_stdin=args.password_stdin,
+        )
+
+
+def _reconcile(args, role, owner):
+    from . import outcome_cli, private_reconcile
+
+    def confirm(token, summary):
+        print(summary, file=sys.stderr)
+        print(
+            f"Type {token} to proceed. Any other response stops here.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return input("") == token
+
+    with outcome_cli._unlock(args.vault, password_stdin=args.password_stdin) as vault:
+        result = private_reconcile.check(
+            vault, args.id, owner, _exchange(args, role, owner), args.session, confirm=confirm
+        )
+    if result["status"] == "discrepancy":
+        print(
+            "The totals differ. Review the distribution together before using these notes "
+            "in another forecast.",
+            file=sys.stderr,
+        )
+    else:
+        print("The totals agree. Individual quantities remain self-reported.", file=sys.stderr)
+    return result
+
+
 def _validate(args, role):
     if not 1 <= args.timeout <= 86400:
         raise ValueError("Use a wait between one second and one day.")
@@ -464,6 +567,7 @@ def _validate(args, role):
             "evidence",
             "supply",
             "ledger",
+            "session",
         )
         if getattr(args, k, None)
     ]
@@ -505,7 +609,7 @@ def _invitation(args, owner):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("owner", "coordinator", "supplier", "recover"):
+    for name in ("owner", "coordinator", "supplier", "recover", "record", "reconcile"):
         p = commands.add_parser(name)
         p.add_argument("--key", required=True, type=Path)
         p.add_argument("--round", required=name == "coordinator", type=Path)
@@ -524,22 +628,53 @@ def main(argv=None):
                 "--relay", type=Path, help="Pinned TLS endpoint JSON on this device"
             )
         if name in ("supplier", "coordinator"):
-            p.add_argument(
+            mode = p.add_mutually_exclusive_group()
+            if name == "supplier":
+                mode.add_argument(
+                    "--recover-handoff",
+                    action="store_true",
+                    help="Republish an existing final count without changing stock",
+                )
+                mode.add_argument(
+                    "--collected",
+                    type=int,
+                    help="Final group count. Zero releases the entire booking.",
+                )
+                p.add_argument(
+                    "--confirm-receipt", help="Exact signed receipt ID for this final count"
+                )
+            else:
+                mode.add_argument(
+                    "--relay-handoff",
+                    action="store_true",
+                    help="Verify and relay the selected shop's final count",
+                )
+            mode.add_argument(
                 "--recover-receipt",
                 action="store_true",
                 help="Republish an existing receipt without placing a new order",
             )
         if name in ("owner", "coordinator"):
             p.add_argument("--comparison-minor", type=int)
-        if name in ("owner", "recover"):
+        if name in ("owner", "recover", "record"):
             p.add_argument("--evidence", required=True, type=Path)
+        if name in ("owner", "recover", "record", "reconcile"):
             p.add_argument(
                 "--password-stdin",
                 action="store_true",
                 help="Read the passphrase from a private pipe",
             )
-        if name == "owner":
+        if name in ("owner", "record", "reconcile"):
             p.add_argument("--vault", required=True, type=Path)
+        if name == "reconcile":
+            p.add_argument("--id", required=True, help="Local signed pickup outcome")
+            p.add_argument(
+                "--session",
+                type=Path,
+                required=True,
+                help="Private retry state for this one count",
+            )
+        if name == "owner":
             p.add_argument("--policy", required=True, type=Path)
 
             p.add_argument(
@@ -561,8 +696,16 @@ def main(argv=None):
             "supplier": _supplier,
             "coordinator": _coordinate,
             "recover": _recover,
+            "record": _record,
+            "reconcile": _reconcile,
         }[args.command]
         report = handler(args, role, identity)
+        if args.command == "recover" or getattr(args, "recover_receipt", False):
+            print(
+                "This receipt describes the original reservation. Check the signed pickup "
+                "statement and shop ledger for current stock.",
+                file=sys.stderr,
+            )
         print(json.dumps(report, indent=2, allow_nan=False))
     except ImportError:
         print("Install the Twin dependency group for local stock notes.", file=sys.stderr)

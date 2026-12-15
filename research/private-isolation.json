@@ -1,5 +1,5 @@
 {
-  "protocol": "private-isolation-v1",
+  "protocol": "private-isolation-v2",
   "synthetic": true,
   "roles": 5,
   "distinct_mount_pid_and_network_namespaces": true,
@@ -8,11 +8,17 @@
   "private_role_mounts_per_container": 1,
   "signed_client_invitations": 4,
   "separate_vault_passwords": 3,
-  "household_board_messages": 19,
-  "supplier_messages": 4,
+  "household_board_messages": 26,
+  "supplier_messages": 5,
   "verified_owner_receipts": 3,
   "ledger_entries": 1,
   "quantity": 72,
   "unit_minor": 27,
-  "fee_rule": "weighted"
+  "fee_rule": "weighted",
+  "collected_after_booking_expiry": true,
+  "collected": 66,
+  "released": 6,
+  "verified_local_outcomes": 3,
+  "masked_reconciliation": "matched",
+  "identical_household_transcripts": true
 }

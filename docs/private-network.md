@@ -90,9 +90,13 @@ python -m humanai_coordination.private_cli coordinator --round round.json --key 
 python -m humanai_coordination.private_cli recover --invite invite.json --coordinator "$HUB" --key identity.key --evidence local
 ```
 
+Receipt recovery authenticates the original reservation. The supplier and coordinator return `phase=receipt_recovered` and `original_quantity`. A household recovers the original decision report. Its `reserved` phase describes that earlier decision. Check the shop ledger and signed collection statement for the final disposition.
+
 If an endpoint changes, verify a new signed invitation for the same terms. Existing role files also support `--round round.json --relay peer.json` in place of the signed invitation and coordinator arguments. A local endpoint file contains `{"host":"pickup.example","port":8765,"certificate":"public.pem"}`. Suppliers use the separate store port. Owners supply `--comparison-minor` for the initial decision. Authenticate the endpoint, certificate and terms independently.
 
-After collection, the owner can run `python -m humanai_coordination.outcome_cli record --vault owner.vault --case local/order.vault`. [Use the recorded costs for a later decision](private.md#carry-a-loss-into-the-next-negotiation). An owner can remove recall permission. Previously signed approvals and third-party copies persist.
+Follow the [signed collection workflow](private-collection.md) to return uncollected units to the shop inventory, deliver the group count, save household expenses, compare masked reports and choose what to reuse. The Linux container check also exercises these steps through the comparison of reports.
+
+For a local observation without a signed group count, the owner can run `python -m humanai_coordination.outcome_cli record --vault owner.vault --case local/order.vault`. [Use the recorded costs for a later decision](private.md#carry-a-loss-into-the-next-negotiation). An owner can remove recall permission. Previously signed approvals and third-party copies persist.
 
 ## Privacy and study design
 

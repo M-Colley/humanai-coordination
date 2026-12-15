@@ -64,6 +64,7 @@ jobs:
           uv run --locked --group twin python scripts/verify_private.py --check
           uv run --locked --group twin python scripts/verify_private_processes.py --check
           uv run --locked --group twin python scripts/verify_private_network.py --check
+          uv run --locked --group twin python scripts/verify_private_collection.py --window 75 --check
           uv run --locked --group twin python scripts/verify_two_pickups.py --check
           uv run --locked python scripts/evaluate_private_share.py --check
           uv run --locked python scripts/private_lab.py --output private-lab.html
@@ -78,3 +79,5 @@ jobs:
           python-version: "3.12"
       - name: Verify signed pickup in five separate Linux containers
         run: uv run --locked --group twin python scripts/verify_private_isolation.py --check
+      - name: Verify a second booking and a disputed collection on separate stations
+        run: uv run --locked --group twin python scripts/check_stations.py --window 75 --check

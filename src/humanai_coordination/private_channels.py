@@ -6,24 +6,35 @@ links between messages against their own records before taking an action.
 
 import re
 
-from . import consent, count_mask, market, private_sum
+from . import consent, count_mask, handoff, market, private_sum
 from .messages import _canonical
 
+COLLECTION = {"collection-key", "collection-count"}
 HOUSEHOLD = {
+    *COLLECTION,
     "demand-enrollment",
     "masked-demand",
     "masked-vote",
     "demand-commitment",
     "approval",
 }
-SHOP = {"quote", "receipt"}
+SHOP = {"quote", "receipt", "handoff"}
+LATE_PUBLICATIONS = {"receipt", "handoff", *COLLECTION}
 BATCH = 16
 
 
 def household_fields(row):
     """Restrict the board to the public fields of each household step."""
     kind, data = row["kind"], row["payload"]
-    if kind == "demand-enrollment":
+    if kind in COLLECTION:
+        extra = ("roster_id", "value") if kind == "collection-count" else ()
+        market._shape(data, "handoff_id", "mask_key", *extra)
+        market._key(data["handoff_id"])
+        count_mask.validate_public(data["mask_key"])
+        if kind == "collection-count":
+            market._key(data["roster_id"])
+            market._integer(data["value"], 0, count_mask._MODULUS - 1, "masked count")
+    elif kind == "demand-enrollment":
         market._shape(data, "public_key", "context")
         market._key(data["context"])
         count_mask.validate_public(data["public_key"])
@@ -59,8 +70,19 @@ def household_fields(row):
 def shop_fields(row, role):
     """Check the signed public terms without requiring the earlier order."""
     if row["kind"] not in SHOP:
-        raise ValueError("Only a supplier quote or receipt can be published.")
+        raise ValueError("Only a supplier quote, receipt or handoff can be published.")
     data = row["payload"]
+    if row["kind"] == "handoff":
+        market._shape(data, "receipt_id", "collected", "released", "recorded_at")
+        market._key(data["receipt_id"])
+        if role.pickup is None:
+            raise ValueError("A handoff requires a pickup.")
+        stamp = market._integer(data["recorded_at"], 1, handoff._clock(None), "handoff timestamp")
+        count = market._integer(data["collected"], 0, market._MAX_UNITS, "collected units")
+        released = market._integer(data["released"], 0, market._MAX_UNITS, "released units")
+        total = market._integer(count + released, 2, market._MAX_UNITS, "group quantity")
+        handoff._check_collection(role.pickup, total, count, stamp)
+        return
     terms = role.terms
     ids = (
         ("request_id", "quote_id", "reservation_id")

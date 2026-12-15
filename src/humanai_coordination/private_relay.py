@@ -1,7 +1,7 @@
 """Relay signed private pickup messages from the coordinator's local directories.
 
 The household board and each supplier exchange have distinct audiences. Only
-the coordinator operates the filesystem. Stop the relay after receipt recovery.
+the coordinator operates the filesystem. The relay can restart for pickup evidence.
 """
 
 import argparse
@@ -12,14 +12,22 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from . import consent, ledger, market, transport
+from . import consent, handoff, ledger, market, transport
 from .cli import _configuration, _message
 from .messages import Identity, message_id, verify_message
-from .private_channels import BATCH, HOUSEHOLD, SHOP, household_fields, shop_fields
+from .private_channels import (
+    BATCH,
+    COLLECTION,
+    HOUSEHOLD,
+    LATE_PUBLICATIONS,
+    SHOP,
+    household_fields,
+    shop_fields,
+)
 from .private_cli import Exchange
 
 _DECISION = ["reservation", "not-selected"]
-_LATE = {"reservation", "receipt", "not-selected"}
+_LATE = {*_DECISION, *LATE_PUBLICATIONS}
 
 
 class _Channel:
@@ -32,18 +40,30 @@ class _Channel:
 
     def _packet(self, kind, key):
         path = self.box._file(kind, key)
-        if path.is_symlink():
-            raise ValueError("Use the original message file.")
         signed = verify_message(_message(path), expected_sender=key)
         if signed["round_id"] != self.role.round_id or signed["kind"] != kind:
             raise ValueError("Wrong signed message for this slot.")
         return signed
+
+    def _handoff_id(self, row=None):
+        order = self._packet("reservation", self.role.coordinator)
+        seller = order["recipient"]
+        if seller not in self.role.suppliers or (self.supplier and seller != self.supplier):
+            raise ValueError("Wrong shop for this pickup.")
+        receipt = self._packet("receipt", seller)
+        if row is None:
+            row = self._packet("handoff", seller)
+        handoff.verify(self.role, order, receipt, row)
+        return message_id(row)
 
     def _validate(self, row):
         role = self.role
         kind = row["kind"]
         if row["round_id"] != role.round_id:
             raise ValueError("Wrong round.")
+        if kind == "handoff":
+            self._handoff_id(row)
+            return
         if kind in SHOP:
             shop_fields(row, role)
         if kind in HOUSEHOLD:
@@ -51,6 +71,8 @@ class _Channel:
             if row["recipient"] != expected:
                 raise ValueError("Unexpected household recipient.")
             household_fields(row)
+            if kind in COLLECTION and row["payload"]["handoff_id"] != self._handoff_id():
+                raise ValueError("The collection belongs to a different handoff.")
         elif kind == "request":
             market._request(role, row)
         elif kind == "quote":
@@ -75,7 +97,7 @@ class _Channel:
         if row["kind"] not in (SHOP if self.supplier else HOUSEHOLD):
             raise ValueError("Unexpected publication for this role.")
         self._validate(row)
-        if row["kind"] != "receipt":
+        if row["kind"] not in LATE_PUBLICATIONS:
             self.role.require_open()
         self.box.send(row)
         return {"stored": message_id(row)}
